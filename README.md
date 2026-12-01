@@ -1,0 +1,116 @@
+# Postroom
+
+A private workspace for email rules, inbox previews and a durable record of every sorting decision. Runs on Herman; the production hostname is assigned during host setup.
+
+## Development
+
+Use **Bun 1.4.4**. Run `bun install --frozen-lockfile`, copy `.env.example` to `.env`, and configure a Clerk instance and allowed user IDs. Provision a local Postgres database:
+
+```sh
+docker run -d --name postroom-db -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postroom -p 5432:5432 postgres:18-alpine
+bun run db:migrate
+bun run db:seed
+bun run dev
+```
+
+Open http://localhost:3016. An optional fictional example starts paused; no personal rules are shipped. Create your own rule and enable it before requesting a preview. The UI uses the real database; it never manufactures run results. Start `bun run worker` separately to process queued requests. Both processes must use the same database and environment.
+
+For an isolated preview with synthetic mail and a disposable database, use `bun e2e/run.ts --preview`. It creates a loopback-only fixture server, prints its URL and validates fixture identity with Clerk's verifier. It does not connect to your mailbox. Stop it with Ctrl-C.
+
+## Checks
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Run:
+
+```sh
+bun run format:check
+bun run lint
+bun run typecheck
+bun run test
+bun run build
+bun run test:e2e
+```
+
+Tests provision disposable Postgres clusters using `initdb` and `pg_ctl` (Homebrew PostgreSQL on macOS). Adapter tests require `openssl`; browser tests need `bun x playwright install chromium`. The browser suite builds the production application, uses an ephemeral signing key with Clerk's actual verifier and injects tokens through the supported Authorization header. Only the external Clerk issuer and mailbox are fixtures. Hosted sign-in, account management, real mail-provider behavior and production deployment need separate verification.
+
+## Database
+
+Drizzle owns [src/server/schema.ts](src/server/schema.ts). Generate migrations with `bun run db:generate`, commit them and apply with `bun run db:migrate`. Migrations are additive. Column removal takes two releases: stop using it first, drop it after that image is deployed. Rule revisions and run snapshots are immutable through application operations. Run history shows the latest 100 runs, with individual detail by run ID through the API.
+
+One service database represents **one mailbox**. Each run snapshots its rules. A dedicated Postgres session advisory lock serializes workers. Move intents are written before mailbox mutation, and pending or uncertain intents block subsequent live execution. A database restore cannot undo mailbox moves.
+
+## Deployment
+
+Deployment belongs to Herman. Build and migration instructions, scheduling, secrets and rollback are in [deploy/README.md](deploy/README.md). The repository includes a container and CI checks; deployment automation is set up by the Herman operator. Merging does not automatically deploy until that host integration exists.
+
+## Runtime configuration
+
+| Variable                     | Required   | Purpose                                                        |
+| ---------------------------- | ---------- | -------------------------------------------------------------- |
+| `DATABASE_URL`               | yes        | Dedicated Postgres service database                            |
+| `APP_ORIGIN`                 | yes        | Exact external origin; https in production                     |
+| `VITE_CLERK_PUBLISHABLE_KEY` | yes        | Public Clerk key, build-time and runtime                       |
+| `CLERK_SECRET_KEY`           | yes        | Server-only Clerk instance secret                              |
+| `CLERK_JWT_KEY`              | optional   | Public PEM key for offline verification; rotate with Clerk     |
+| `CLERK_ALLOWED_USER_IDS`     | yes        | Comma-separated permitted Clerk user IDs; empty denies all     |
+| `HOST`                       | optional   | Listen address, defaults to loopback; container uses `0.0.0.0` |
+| `PORT`                       | optional   | Web port, defaults to `3016`                                   |
+| `MAIL_MOVES_ENABLED`         | optional   | Only literal `true` permits live requests; defaults off        |
+| `IMAP_HOST`                  | worker     | IMAPS server; certificate verification is mandatory            |
+| `IMAP_PORT`                  | optional   | IMAPS port, defaults to `993`                                  |
+| `IMAP_USER`                  | worker     | Mailbox login                                                  |
+| `IMAP_PASSWORD`              | worker     | Mailbox password from host-managed secrets                     |
+| `IMAP_CA_CERT`               | optional   | PEM CA for a private IMAP server; never disables verification  |
+| `MAX_CANDIDATES`             | optional   | Per-pass processing limit, defaults to `2000`                  |
+| `SOURCE_REVISION`            | production | Immutable source/image identifier saved with runs              |
+
+Never commit `.env`. Email bodies, snippets, credentials and raw protocol logs are not saved. Subjects and message dates are private operational data; restrict database/report access and backups.
+
+## Rule behavior
+
+The processor has no provider policies. Simple rules support an exact sender, exact domain (no implicit subdomains), or exact decoded subject, plus common KEEP phrases and reply-to checks. Custom rules store composable `all`, `any` and `not` conditions in the database. Fields include sender/reply-to addresses and domains, subject, arbitrary named headers and an optional bounded plain-text snippet. Comparisons include equality, containment, prefix/suffix, presence, explicit domain/subdomain checks and RE2 patterns. The visual editor supports these same conditions; adding a provider needs no deployment.
+
+Patterns run through RE2JS, with bounded definition size, node count, nesting and input length. Arbitrary JavaScript, SQL, lookarounds and backreferences are unsupported. Exact subjects preserve whitespace. Missing/ambiguous evidence remains uncertain, including under NOT; it cannot authorize a move. Optional headers can be expressed as `any: [not exists, condition]` when their absence is explicitly allowed.
+
+Candidate IMAP searches are conservative supersets. Conditions that cannot be translated safely use a broad INBOX search, subject to `MAX_CANDIDATES`; local evaluation determines the actual decision. Only requested headers are read. Snippet conditions request at most 1,500 bytes of an unencoded plain-text body; unavailable or encoded content stays uncertain. Headers/snippets are never persisted with run history.
+
+Conflicting destinations or KEEP decisions leave messages in INBOX. Safe reads use BODY.PEEK. Live execution requires IMAP MOVE and existing exact destination folders; there is no COPY/STORE/EXPUNGE fallback, folder creation, deletion or automatic undo.
+
+## Private rule configuration
+
+`bun run db:seed` adds only a paused fictional example. Personal sender lists, folder names and business conditions belong in the database, managed through the site or a private import file. An example definition:
+
+```json
+[
+  {
+    "name": "Routine delivery notices",
+    "kind": "conditions",
+    "destination": "INBOX/Deliveries",
+    "match": {
+      "all": [
+        {
+          "field": "fromDomain",
+          "op": "equals",
+          "value": "dispatch.example.test"
+        },
+        {
+          "field": "header",
+          "header": "X-Event-Type",
+          "op": "equals",
+          "value": "delivery.completed"
+        }
+      ]
+    },
+    "keepWhen": {
+      "field": "subject",
+      "op": "contains",
+      "value": "action required"
+    }
+  }
+]
+```
+
+Validate with `bun run db:import /private/rules.json`; apply explicitly with `--apply`. The importer validates the entire batch and writes atomically under the mailbox lock. Unique names match existing rules and create new revisions; other names create rules. Imports always pause every imported rule and preserve prior revisions and run snapshots. Duplicate names are rejected. Keep import files outside Git and deployment images.
+
+Old unsupported policy definitions appear paused with a migration notice. They are never interpreted by provider-specific fallback code. Rebuild their conditions in the editor or import reviewed private definitions; do not enable until a preview confirms behavior. Existing queued snapshots with unsupported definitions fail before mailbox access. Historical snapshots remain readable and unchanged. No SQL schema migration is needed for the versioned JSON definition change.
+
+The worker takes an initial discovery pass and one additional pass for arrivals, then records later arrivals as deferred. A crash may interrupt the run. Uncertain source absence is never presented as a confirmed move. Do not blindly retry an uncertain attempt; inspect the run and move-intent records and reconcile with the operator.

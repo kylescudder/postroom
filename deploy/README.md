@@ -1,0 +1,55 @@
+# Herman deployment
+
+The web app and worker run on Herman against a dedicated Postgres database. Deployment and host changes are owned by the Herman operator/agent. Start with live moves disabled and all imported rules paused. Keep the existing email sweep unchanged during setup.
+
+## Build and processes
+
+Use the committed Bun version and lockfile. Build the production image with the public key:
+
+```sh
+docker build --build-arg VITE_CLERK_PUBLISHABLE_KEY="$VITE_CLERK_PUBLISHABLE_KEY" -t postroom:<revision> .
+```
+
+Provide server secrets at runtime through the host's existing protected env/secret mechanism. Never pass private keys or mailbox passwords as build arguments. Set `SOURCE_REVISION` to the immutable source commit/image revision. Use the same env file and database for migrations, web and worker.
+
+1. Back up the database and run `bun server/migrate.ts` from the new image before swapping the web image.
+2. Use the site or `bun server/import-rules.ts /private/rules.json --apply` to create private rules. The importer creates new revisions for matching unique names and always pauses imports. `bun server/seed.ts` is optional and creates only a fictional paused example in an empty database. Do not seed E2E fixtures in production.
+3. Run the image's default command for web service, proxying its port `3016` through the existing host routing with TLS.
+4. Run `bun server/worker.ts` as a separate supervised process/container to drain UI-requested runs. It polls every two seconds and handles one mailbox run at a time.
+5. `/healthz` verifies database connectivity. Also monitor worker liveness and queued/running run age: a healthy web process does not imply a healthy worker.
+
+Each web process has a Postgres pool of at most five connections; a worker reserves one of its five for the mailbox lock. Use one worker initially. All processes pointing at this database must represent the same mailbox.
+
+## Authentication
+
+Use a dedicated Clerk application, its supported TanStack Start integration and permitted user IDs. Set allowed origins and redirect URLs to the chosen hostname; configure Clerk sign-up policy to suit this private application. The app denies every protected data/action request unless a valid Clerk session belongs to `CLERK_ALLOWED_USER_IDS`. Removing an ID takes effect on the next request. Do not expose database or mail credentials to the browser.
+
+The publishable key is compiled into the sign-in/account UI, so build for the intended instance and supply the same key at runtime. Verify real sign-in, refresh, sign-out, profile and an unlisted account on the host. Local automation covers verification/authorization with an ephemeral signed issuer fixture, not hosted Clerk delivery.
+
+## Mailbox and scheduling
+
+Retrieve mailbox credentials through the host's existing noninteractive secret mechanism. The Mac's service-token file is not a deployment dependency. Require IMAPS certificate verification and server MOVE capability. Verify exact source UIDVALIDITY and folder names using read-only operations first.
+
+UI previews queue `dry_run` requests and need the continuous worker. A host scheduler may enqueue and drain one daily preview with `bun server/worker.ts --schedule` or, **only after cutover**, one live sweep with `bun server/worker.ts --schedule --live`. Use a timer with **10:00 Europe/London** and explicit DST handling. Do not silently use UTC for this local-time schedule. Do not run a loop to replay missed daily slots; one catch-up request suffices.
+
+Before production moves, compare previews against all original rules and exceptions, resolve discrepancies, and verify provider flags and reconciliation. Coordinate a window with no active old sweep; disable the old trigger, confirm it is stopped, then set `MAIL_MOVES_ENABLED=true` and enable the new trigger. There must be one production writer. A UI live button cannot override the environment switch.
+
+## Recovery and retention
+
+A started move has a durable `move_attempts` row. `pending` means completion was never recorded; `uncertain` means it could not be established safely. Both block live runs. On restart, the next worker holding the mailbox lock marks abandoned running runs interrupted. Inspect their run messages and pending intents before another live run. A missing source UID alone does not prove this service moved the message. Do not clear unresolved records merely to unblock the queue. Manual resolution tooling is a follow-up; preserve evidence and reconcile with the operator first.
+
+No automatic retention job is shipped in this initial release. Until a retention policy/job is configured on Herman, private message subjects and run metadata are retained. Proposed policy: redact message metadata after 90 days; retain summaries/revisions for a year; preserve unresolved identities. Host backups should be encrypted and access controlled. Verify restoration with live moves disabled.
+
+For rollback, stop both new trigger and worker, confirm the mailbox lock is released, and reconcile any in-flight moves before restoring the old trigger. Mail already moved stays moved. Never restore stale database state against an actively mutating mailbox or perform bulk reverse moves.
+
+## Host acceptance
+
+Return the deployed immutable revision/image, hostname, migration result, secret configuration status (names only), worker/scheduler identifiers, health results and sanitized first preview evidence. Confirm alerts for failed/partial runs, stale heartbeats and queue age. Real provider MOVE, hosted authentication, backup restore and old-schedule cutover remain unverified until exercised there.
+
+## Versioned rule migration
+
+The generic processor accepts version 2 definitions, with sender/domain/subject shortcuts or composable custom conditions. Existing simple definitions are normalized on read. Unsupported old definitions are shown paused and cannot enter new runs until replaced. The worker rejects unsupported queued snapshots before mailbox access; historical revisions and completed-run snapshots are never rewritten.
+
+Stop the worker, back up the database and export old definitions privately before migrating. Translate each old policy to generic conditions in a private file; validate and compare fixtures before importing it. Import matching unique names atomically to retain IDs and create new revisions. Imports force `enabled=false`, even if the file requests enabling. Preview and review before enabling. No provider-specific converter, personal presets or production rule file belongs in the repository or image. Runtime schemas are unchanged, so no new SQL migration is required.
+
+Keep private rule exports, credentials and operational evidence outside Git and deployment images. Automated screenshots and reports must use fictional fixture data; production rule values belong only in the private database and protected import files.
