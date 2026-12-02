@@ -53,3 +53,29 @@ The generic processor accepts version 2 definitions, with sender/domain/subject 
 Stop the worker, back up the database and export old definitions privately before migrating. Translate each old policy to generic conditions in a private file; validate and compare fixtures before importing it. Import matching unique names atomically to retain IDs and create new revisions. Imports force `enabled=false`, even if the file requests enabling. Preview and review before enabling. No provider-specific converter, personal presets or production rule file belongs in the repository or image. Runtime schemas are unchanged, so no new SQL migration is required.
 
 Keep private rule exports, credentials and operational evidence outside Git and deployment images. Automated screenshots and reports must use fictional fixture data; production rule values belong only in the private database and protected import files.
+
+## Immutable automated release
+
+The Release workflow checks main, builds native ARM64/AMD64 images with a pinned
+source revision and public Clerk key, and publishes an attested exact GHCR digest.
+Deployment is gated by `DEPLOY_ENABLED == 'true'` (leave unset while preparing).
+Configure `VITE_CLERK_PUBLISHABLE_KEY` and `POSTROOM_BASE_URL` repository variables
+and a protected main-only production environment with distinct Access/HMAC secrets.
+Never put mailbox data, private rule exports or runtime credentials in CI.
+
+Herman's deploy-core owns the Compose files, receiver, backup/migration hooks,
+acceptance and coordinated web/worker transaction. Follow its `docs/postroom.md`
+adoption sequence. Both services use the same image; SOURCE_REVISION is built into
+it and must not be overridden at runtime. Worker sets POSTROOM_ROLE=worker to select
+the image health probe. There is no source checkout or local build on the host.
+Both processes stop before owner migrations; both recover to the previous digest
+on failed startup/acceptance. A first failed release stops both. Migrations must
+remain compatible with the previous image; mailbox changes are never reversed.
+
+Health and `bun server/accept.ts` are read-only, provider-free checks. Worker
+liveness requires progress within 60 seconds (idle cycles and run lock assertions),
+so a stalled worker fails health even if web remains healthy. Health/acceptance do
+not prove Clerk sign-in, IMAPS readiness, connection budgets or cutover readiness.
+This integration does not authorize launch, seed/import, scheduling, mailbox
+operations, public routing or enabling releases. Keep existing rules paused and
+MAIL_MOVES_ENABLED=false until a separately approved cutover.
