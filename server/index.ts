@@ -55,6 +55,10 @@ export default {
           })
         : await app.fetch(request)
     }
+    response.headers.set(
+      'X-Postroom-Revision',
+      process.env.SOURCE_REVISION || 'development'
+    )
     response.headers.set('X-Content-Type-Options', 'nosniff')
     response.headers.set('Referrer-Policy', 'same-origin')
     if (!url.pathname.startsWith('/assets/'))

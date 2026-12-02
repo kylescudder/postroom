@@ -6,7 +6,10 @@ import { evaluate } from './evaluator'
 import { createMailbox, type Mailbox } from './mailbox'
 const now = () => new Date().toISOString()
 class RunError extends Error {}
-export async function drainOne(factory: () => Mailbox = createMailbox) {
+export async function drainOne(
+  factory: () => Mailbox = createMailbox,
+  progress: () => Promise<void> = async () => {}
+) {
   const lock = await sql.reserve()
   let acquired = false
   let mailbox: Mailbox | undefined
@@ -16,10 +19,12 @@ export async function drainOne(factory: () => Mailbox = createMailbox) {
       await lock`select pg_try_advisory_lock(8104616) as locked, pg_backend_pid() as pid`
     if (!state.locked) return false
     acquired = true
+    await progress()
     const assertLock = async () => {
       const [connection] = await lock`select pg_backend_pid() as pid`
       if (connection.pid !== state.pid)
         throw new Error('Worker lock connection changed')
+      await progress()
       if (runId)
         await db
           .update(runs)

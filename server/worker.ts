@@ -1,6 +1,17 @@
+import { writeFile, rename, unlink } from 'node:fs/promises'
 import { drainOne } from '../src/server/runner'
 import { queueRun } from '../src/server/store'
 import { sql } from '../src/server/db'
+async function heartbeat() {
+  await writeFile(
+    '/tmp/postroom-worker.next',
+    JSON.stringify({
+      at: Date.now(),
+      revision: process.env.SOURCE_REVISION
+    })
+  )
+  await rename('/tmp/postroom-worker.next', '/tmp/postroom-worker.json')
+}
 let stopping = false
 process.on('SIGTERM', () => {
   stopping = true
@@ -20,10 +31,12 @@ try {
     }
   } else {
     while (!stopping) {
-      await drainOne()
+      await drainOne(undefined, heartbeat)
+      await heartbeat()
       await Bun.sleep(2000)
     }
   }
 } finally {
+  await unlink('/tmp/postroom-worker.json').catch(() => {})
   await sql.end()
 }
