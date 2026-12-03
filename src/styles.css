@@ -110,12 +110,12 @@ svg {
 }
 button:focus-visible,
 a:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
+input:not([data-slot]):focus-visible,
+select:not([data-slot]):focus-visible,
+textarea:not([data-slot]):focus-visible,
 summary:focus-visible {
-  outline: 3px solid #70a8f1;
-  outline-offset: 3px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 h1,
 h2,
@@ -704,6 +704,13 @@ small {
   padding: 0 13px;
   min-width: 0;
 }
+.search-field:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.search-field input:focus-visible {
+  outline: none;
+}
 .search-field input {
   border: 0 !important;
   box-shadow: none !important;
@@ -904,9 +911,9 @@ small {
   font-weight: 400;
   margin-top: 6px;
 }
-input:not([type='checkbox']),
-select,
-textarea {
+input:not([type='checkbox']):where(:not([data-slot])),
+select:where(:not([data-slot])),
+textarea:where(:not([data-slot])) {
   width: 100%;
   padding: 10px 11px;
   border: 1px solid var(--line);
