@@ -20,6 +20,8 @@ try {
   if (role.name !== 'postroom_runtime' || role.can_create)
     throw new Error('runtime privileges invalid')
   await sql`select id from rules limit 0`
+  await sql`select id from auth_user limit 0`
+  await sql`select user_id from user_profile limit 0`
 } finally {
   await sql.end({ timeout: 2 })
 }

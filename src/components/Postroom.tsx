@@ -1,3 +1,9 @@
+import { lazy, Suspense } from 'react'
+const AccountMenu = lazy(() =>
+  import('./BetterAuthUserMenu').then((module) => ({
+    default: module.BetterAuthUserMenu
+  }))
+)
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -644,10 +650,19 @@ export function Postroom({
             >
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-            <Link to='/account' className='account-link'>
-              Account
-              <ShieldCheck size={16} />
-            </Link>
+            {data ? (
+              <Suspense fallback={<Link to='/profile'>Profile</Link>}>
+                <AccountMenu />
+              </Suspense>
+            ) : (
+              <Link
+                to='/auth/$path'
+                params={{ path: 'sign-in' }}
+                className='account-link'
+              >
+                Sign in <ShieldCheck size={16} />
+              </Link>
+            )}
           </div>
         </header>
         <main className='main-content'>

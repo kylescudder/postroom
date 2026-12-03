@@ -56,7 +56,6 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
             SOURCE_REVISION=${{ github.sha }}
-            VITE_CLERK_PUBLISHABLE_KEY=${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
           provenance: false
           sbom: false
       - name: Record digest

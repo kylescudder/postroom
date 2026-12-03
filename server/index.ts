@@ -1,14 +1,8 @@
 import { join, resolve, sep } from 'node:path'
 import { sql } from '../src/server/db'
-const required = [
-  'DATABASE_URL',
-  'APP_ORIGIN',
-  'CLERK_SECRET_KEY',
-  'VITE_CLERK_PUBLISHABLE_KEY',
-  'CLERK_ALLOWED_USER_IDS'
-]
-for (const name of required)
-  if (!process.env[name]) throw new Error(`${name} is required`)
+import { readEnv } from '../src/server/env'
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
+readEnv()
 const directory = resolve(import.meta.dir, '../dist/client')
 const entry = '../dist/server/server.js'
 const { default: app } = (await import(entry)) as {

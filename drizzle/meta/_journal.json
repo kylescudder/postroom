@@ -8,6 +8,13 @@
       "when": 1796127030248,
       "tag": "0000_aspiring_revanche",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796285111497,
+      "tag": "0001_lonely_crusher_hogan",
+      "breakpoints": true
     }
   ]
 }

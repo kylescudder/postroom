@@ -4,6 +4,7 @@ export default defineConfig({
   testDir: 'e2e',
   testMatch: '*.spec.ts',
   fullyParallel: false,
+  globalSetup: './e2e/global-setup.ts',
   workers: 1,
   retries: 0,
   reporter: [
@@ -14,9 +15,7 @@ export default defineConfig({
   outputDir: artifactDir + '/results',
   use: {
     baseURL: process.env.APP_ORIGIN,
-    extraHTTPHeaders: {
-      Authorization: 'Bearer ' + process.env.E2E_SESSION_TOKEN
-    },
+    storageState: 'artifacts/e2e/auth-state.json',
     screenshot: 'on',
     video: 'on',
     trace: 'retain-on-failure'

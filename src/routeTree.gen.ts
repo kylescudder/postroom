@@ -11,10 +11,15 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
+import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as RulesRouteImport } from './routes/rules'
 import { Route as RunsRouteImport } from './routes/runs'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
+import { Route as ApiProfileRouteImport } from './routes/api.profile'
+import { Route as AuthPathRouteImport } from './routes/auth.$path'
+import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
+import { Route as ApiProfileAvatarRouteImport } from './routes/api.profile.avatar'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -24,6 +29,11 @@ const IndexRoute = IndexRouteImport.update({
 const AccountRoute = AccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RulesRoute = RulesRouteImport.update({
@@ -46,47 +56,120 @@ const ApiSplatRoute = ApiSplatRouteImport.update({
   path: '/api/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiProfileRoute = ApiProfileRouteImport.update({
+  id: '/api/profile',
+  path: '/api/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthPathRoute = AuthPathRouteImport.update({
+  id: '/auth/$path',
+  path: '/auth/$path',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: '/api/auth/$',
+  path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiProfileAvatarRoute = ApiProfileAvatarRouteImport.update({
+  id: '/avatar',
+  path: '/avatar',
+  getParentRoute: () => ApiProfileRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/profile': typeof ProfileRoute
   '/rules': typeof RulesRoute
   '/runs': typeof RunsRoute
   '/sign-in': typeof SignInRoute
   '/api/$': typeof ApiSplatRoute
+  '/api/profile': typeof ApiProfileRouteWithChildren
+  '/auth/$path': typeof AuthPathRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/profile/avatar': typeof ApiProfileAvatarRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/profile': typeof ProfileRoute
   '/rules': typeof RulesRoute
   '/runs': typeof RunsRoute
   '/sign-in': typeof SignInRoute
   '/api/$': typeof ApiSplatRoute
+  '/api/profile': typeof ApiProfileRouteWithChildren
+  '/auth/$path': typeof AuthPathRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/profile/avatar': typeof ApiProfileAvatarRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/profile': typeof ProfileRoute
   '/rules': typeof RulesRoute
   '/runs': typeof RunsRoute
   '/sign-in': typeof SignInRoute
   '/api/$': typeof ApiSplatRoute
+  '/api/profile': typeof ApiProfileRouteWithChildren
+  '/auth/$path': typeof AuthPathRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/profile/avatar': typeof ApiProfileAvatarRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/account' | '/rules' | '/runs' | '/sign-in' | '/api/$'
+  fullPaths:
+    | '/'
+    | '/account'
+    | '/profile'
+    | '/rules'
+    | '/runs'
+    | '/sign-in'
+    | '/api/$'
+    | '/api/profile'
+    | '/auth/$path'
+    | '/api/auth/$'
+    | '/api/profile/avatar'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/account' | '/rules' | '/runs' | '/sign-in' | '/api/$'
-  id: '__root__' | '/' | '/account' | '/rules' | '/runs' | '/sign-in' | '/api/$'
+  to:
+    | '/'
+    | '/account'
+    | '/profile'
+    | '/rules'
+    | '/runs'
+    | '/sign-in'
+    | '/api/$'
+    | '/api/profile'
+    | '/auth/$path'
+    | '/api/auth/$'
+    | '/api/profile/avatar'
+  id:
+    | '__root__'
+    | '/'
+    | '/account'
+    | '/profile'
+    | '/rules'
+    | '/runs'
+    | '/sign-in'
+    | '/api/$'
+    | '/api/profile'
+    | '/auth/$path'
+    | '/api/auth/$'
+    | '/api/profile/avatar'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
+  ProfileRoute: typeof ProfileRoute
   RulesRoute: typeof RulesRoute
   RunsRoute: typeof RunsRoute
   SignInRoute: typeof SignInRoute
   ApiSplatRoute: typeof ApiSplatRoute
+  ApiProfileRoute: typeof ApiProfileRouteWithChildren
+  AuthPathRoute: typeof AuthPathRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -103,6 +186,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/account'
       preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/rules': {
@@ -133,16 +223,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/profile': {
+      id: '/api/profile'
+      path: '/api/profile'
+      fullPath: '/api/profile'
+      preLoaderRoute: typeof ApiProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/$path': {
+      id: '/auth/$path'
+      path: '/auth/$path'
+      fullPath: '/auth/$path'
+      preLoaderRoute: typeof AuthPathRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/$': {
+      id: '/api/auth/$'
+      path: '/api/auth/$'
+      fullPath: '/api/auth/$'
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/profile/avatar': {
+      id: '/api/profile/avatar'
+      path: '/avatar'
+      fullPath: '/api/profile/avatar'
+      preLoaderRoute: typeof ApiProfileAvatarRouteImport
+      parentRoute: typeof ApiProfileRoute
+    }
   }
 }
+
+interface ApiProfileRouteChildren {
+  ApiProfileAvatarRoute: typeof ApiProfileAvatarRoute
+}
+
+const ApiProfileRouteChildren: ApiProfileRouteChildren = {
+  ApiProfileAvatarRoute: ApiProfileAvatarRoute,
+}
+
+const ApiProfileRouteWithChildren = ApiProfileRoute._addFileChildren(
+  ApiProfileRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
+  ProfileRoute: ProfileRoute,
   RulesRoute: RulesRoute,
   RunsRoute: RunsRoute,
   SignInRoute: SignInRoute,
   ApiSplatRoute: ApiSplatRoute,
+  ApiProfileRoute: ApiProfileRouteWithChildren,
+  AuthPathRoute: AuthPathRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

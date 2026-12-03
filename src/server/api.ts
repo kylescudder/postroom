@@ -1,4 +1,6 @@
-import { auth } from '@clerk/tanstack-react-start/server'
+import { getBetterAuth } from './auth'
+import { readEnv } from './env'
+import { isVerifiedAdmin } from './auth-policy'
 import { z } from 'zod'
 import {
   listRules,
@@ -15,17 +17,15 @@ export async function api(request: Request) {
     'X-Content-Type-Options': 'nosniff'
   }
   try {
-    const session = await auth()
-    if (!session.userId)
+    const session = await getBetterAuth().api.getSession({
+      headers: request.headers
+    })
+    if (!session)
       return Response.json(
         { error: 'Sign in to manage Postroom.' },
         { status: 401, headers }
       )
-    const allowed = (process.env.CLERK_ALLOWED_USER_IDS || '')
-      .split(',')
-      .map((v) => v.trim())
-      .filter(Boolean)
-    if (!allowed.includes(session.userId))
+    if (!isVerifiedAdmin(session.user, readEnv().AUTH_ALLOWED_EMAILS))
       return Response.json(
         { error: 'This account does not have access to Postroom.' },
         { status: 403, headers }
@@ -63,7 +63,7 @@ export async function api(request: Request) {
       const body = await request.json()
       result = await saveRule(
         body,
-        session.userId,
+        session.user.id,
         path[1] ? z.uuid().parse(path[1]) : undefined,
         path[1] ? z.number().int().positive().parse(body.revision) : undefined
       )
@@ -73,7 +73,7 @@ export async function api(request: Request) {
       const { mode } = z
         .object({ mode: z.enum(['dry_run', 'live']) })
         .parse(await request.json())
-      result = await queueRun(mode, session.userId)
+      result = await queueRun(mode, session.user.id)
     } else
       return Response.json({ error: 'Not found' }, { status: 404, headers })
     return Response.json(result, { headers })

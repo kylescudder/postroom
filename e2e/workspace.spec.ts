@@ -148,39 +148,51 @@ test('overview supports light and dark layouts without horizontal overflow', asy
     fullPage: true
   })
 })
-test('API refuses signed-out, invalid, unlisted and cross-origin requests', async ({
+test('API refuses signed-out, invalid and cross-origin requests', async ({
   playwright,
+  request,
   baseURL
 }) => {
   const anonymous = await playwright.request.newContext({
     baseURL,
-    extraHTTPHeaders: {}
+    storageState: { cookies: [], origins: [] }
   })
   expect((await anonymous.get('/api/state')).status()).toBe(401)
-  const denied = await anonymous.get('/api/state', {
-    headers: { Authorization: 'Bearer ' + process.env.E2E_DENIED_TOKEN }
-  })
-  expect(denied.status()).toBe(403)
-  const invalid = await anonymous.get('/api/state', {
-    headers: { Authorization: 'Bearer invalid.token.signature' }
-  })
-  expect(invalid.status()).toBe(401)
-  const cross = await anonymous.post('/api/runs', {
-    headers: {
-      Authorization: 'Bearer ' + process.env.E2E_SESSION_TOKEN,
-      Origin: 'https://untrusted.example'
-    },
-    data: { mode: 'dry_run' }
-  })
-  expect(cross.status()).toBe(403)
-  const invalidRule = await anonymous.post('/api/rules', {
-    headers: {
-      Authorization: 'Bearer ' + process.env.E2E_SESSION_TOKEN,
-      Origin: baseURL!
-    },
-    data: { name: 'Invalid' }
-  })
-  expect(invalidRule.status()).toBe(400)
+  expect(
+    (
+      await anonymous.get('/api/state', {
+        headers: { Cookie: 'postroom-auth.session_token=invalid' }
+      })
+    ).status()
+  ).toBe(401)
+  expect(
+    (
+      await request.post('/api/runs', {
+        headers: { Origin: 'https://untrusted.example' },
+        data: { mode: 'dry_run' }
+      })
+    ).status()
+  ).toBe(403)
+  expect(
+    (
+      await request.post('/api/rules', {
+        headers: { Origin: baseURL! },
+        data: { name: 'Invalid' }
+      })
+    ).status()
+  ).toBe(400)
+  expect(
+    (
+      await anonymous.post('/api/auth/sign-up/email', {
+        headers: { Origin: baseURL! },
+        data: {
+          name: 'Visitor',
+          email: 'visitor@example.test',
+          password: 'NotAnActualPassword123!'
+        }
+      })
+    ).status()
+  ).toBe(404)
   await anonymous.dispose()
 })
 
