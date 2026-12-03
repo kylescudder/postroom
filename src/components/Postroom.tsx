@@ -1,9 +1,3 @@
-import { lazy, Suspense } from 'react'
-const AccountMenu = lazy(() =>
-  import('./BetterAuthUserMenu').then((module) => ({
-    default: module.BetterAuthUserMenu
-  }))
-)
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import {
@@ -21,14 +15,11 @@ import {
   FileClock,
   Folder,
   Inbox,
-  LayoutDashboard,
   Mail,
-  Moon,
   Plus,
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Sun,
   X,
   Play,
   RefreshCw,
@@ -46,45 +37,19 @@ import {
   type RuleDefinition
 } from '../lib/rules'
 import { accountInput, type MailAccount } from '../lib/accounts'
-import type { getRun, listRuns, history } from '../server/store'
+import type { getRun, history } from '../server/store'
+import {
+  request,
+  RequestError,
+  stateQuery,
+  type Run,
+  type State
+} from '../lib/api'
+import { AppShell } from './AppShell'
 
-type Run = Awaited<ReturnType<typeof listRuns>>[number]
 type Detail = Awaited<ReturnType<typeof getRun>>
 type Revision = Awaited<ReturnType<typeof history>>[number]
-type State = {
-  rules: Rule[]
-  runs: Run[]
-  accounts: MailAccount[]
-  liveEnabled: boolean
-  accountsAvailable: boolean
-}
 type View = 'overview' | 'rules' | 'runs' | 'accounts'
-class RequestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number
-  ) {
-    super(message)
-  }
-}
-async function request<T>(
-  path: string,
-  method = 'GET',
-  body?: unknown
-): Promise<T> {
-  const response = await fetch('/api/' + path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined
-  })
-  const result = await response.json()
-  if (!response.ok)
-    throw new RequestError(
-      result.error || 'The request failed.',
-      response.status
-    )
-  return result as T
-}
 const date = (value: string) =>
   new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
@@ -951,11 +916,7 @@ function AccountEditor({
   )
 }
 export function Postroom({ view = 'overview' }: { view?: View }) {
-  const state = useQuery({
-    queryKey: ['state'],
-    queryFn: () => request<State>('state'),
-    refetchInterval: 5000
-  })
+  const state = useQuery(stateQuery)
   const navigate = useNavigate()
   const { href, pathname } = useLocation()
   // A server-confirmed 401 also handles expiry without relying on a stale
@@ -1000,18 +961,6 @@ function Workspace({
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [message, setMessage] = useState('')
-  const [dark, setDark] = useState(false)
-  useEffect(() => {
-    const preferred = localStorage.getItem('postroom-theme') === 'dark'
-    setDark(preferred)
-    document.documentElement.dataset.theme = preferred ? 'dark' : 'light'
-  }, [])
-  const toggleTheme = () => {
-    const value = !dark
-    setDark(value)
-    document.documentElement.dataset.theme = value ? 'dark' : 'light'
-    localStorage.setItem('postroom-theme', value ? 'dark' : 'light')
-  }
   const queue = useMutation({
     mutationFn: (mode: 'dry_run' | 'live') =>
       request<Run[]>('runs', 'POST', { mode }),
@@ -1033,8 +982,6 @@ function Workspace({
   })
   const data = state.data
   const active = data?.rules.filter((r) => r.enabled).length || 0
-  const connected =
-    data?.accounts.filter((a) => a.checkStatus === 'ok').length || 0
   const canRun = !!active && !!data?.accounts.length
   const filteredRules =
     data?.rules.filter(
@@ -1061,466 +1008,366 @@ function Workspace({
         (filter === 'all' || r.status === filter)
     ) || []
   return (
-    <div className='app-shell'>
-      <aside className='sidebar'>
-        <Link to='/' className='brand'>
-          <span className='brand-mark'>
-            <Mail size={24} />
-          </span>
-          <span>
-            Postroom<small>Mail, in order.</small>
-          </span>
-        </Link>
-        <div className='workspace-label'>Workspace</div>
-        <nav aria-label='Main navigation'>
-          <Link to='/' className={view === 'overview' ? 'active' : ''}>
-            <LayoutDashboard size={19} />
-            Overview
-          </Link>
-          <Link
-            to='/rules'
-            aria-label='Rules'
-            className={view === 'rules' ? 'active' : ''}
-          >
-            <SlidersHorizontal size={19} />
-            Rules<span className='nav-count'>{data?.rules.length || 0}</span>
-          </Link>
-          <Link
-            to='/accounts'
-            aria-label='Mail accounts'
-            className={view === 'accounts' ? 'active' : ''}
-          >
-            <AtSign size={19} />
-            Accounts
-            <span className='nav-count'>{data?.accounts.length || 0}</span>
-          </Link>
-          <Link to='/runs' className={view === 'runs' ? 'active' : ''}>
-            <FileClock size={19} />
-            Run history
-          </Link>
-        </nav>
-        <div className='sidebar-bottom'>
-          <div className='mailbox-note'>
-            <span
-              className={'connection-dot ' + (connected ? 'connected' : '')}
-            />
-            <div>
-              Mail accounts
-              <small>
-                {data?.accounts.length
-                  ? `${connected} of ${data.accounts.length} connected`
-                  : 'None connected yet'}
-              </small>
-            </div>
-          </div>
+    <AppShell
+      data={data}
+      view={view}
+      title={
+        view === 'overview'
+          ? 'Overview'
+          : view === 'rules'
+            ? 'Rules'
+            : view === 'accounts'
+              ? 'Mail accounts'
+              : 'Run history'
+      }
+    >
+      <div className='page-heading'>
+        <div>
+          <h1>
+            {view === 'overview'
+              ? 'Your inbox, in order.'
+              : view === 'rules'
+                ? 'Rules'
+                : view === 'accounts'
+                  ? 'Mail accounts'
+                  : 'Run history'}
+          </h1>
           <p>
-            Every inbox.
-            <br />
-            Everything in its place.
+            {view === 'overview'
+              ? 'A home for your mail rules, and a record of every decision.'
+              : view === 'rules'
+                ? 'Decide what moves. Keep everything else in your inbox.'
+                : view === 'accounts'
+                  ? 'Connect the mailboxes your rules sort. Only you can see them.'
+                  : 'See what happened, which rules ran, and what stayed.'}
           </p>
         </div>
-      </aside>
-      <div className='workspace'>
-        <header className='topbar'>
-          <span>
-            Workspace <ChevronRight size={14} />
-            <strong>
-              {view === 'overview'
-                ? 'Overview'
-                : view === 'rules'
-                  ? 'Rules'
-                  : view === 'accounts'
-                    ? 'Mail accounts'
-                    : 'Run history'}
-            </strong>
-          </span>
-          <div>
+        {data &&
+          (view === 'accounts' ? (
             <button
-              onClick={toggleTheme}
-              className='icon-button'
-              aria-label={dark ? 'Use light theme' : 'Use dark theme'}
+              className='button primary'
+              onClick={() => setAccountEditor(null)}
+              disabled={!data.accountsAvailable}
             >
-              {dark ? <Sun size={18} /> : <Moon size={18} />}
+              <Plus size={17} /> Add account
             </button>
-            {data ? (
-              <Suspense fallback={<Link to='/profile'>Profile</Link>}>
-                <AccountMenu />
-              </Suspense>
-            ) : (
-              <Link
-                to='/auth/$path'
-                params={{ path: 'sign-in' }}
-                className='account-link'
-              >
-                Sign in <ShieldCheck size={16} />
-              </Link>
-            )}
-          </div>
-        </header>
-        <main className='main-content'>
-          <div className='page-heading'>
-            <div>
-              <h1>
-                {view === 'overview'
-                  ? 'Your inbox, in order.'
-                  : view === 'rules'
-                    ? 'Rules'
-                    : view === 'accounts'
-                      ? 'Mail accounts'
-                      : 'Run history'}
-              </h1>
-              <p>
-                {view === 'overview'
-                  ? 'A home for your mail rules, and a record of every decision.'
-                  : view === 'rules'
-                    ? 'Decide what moves. Keep everything else in your inbox.'
-                    : view === 'accounts'
-                      ? 'Connect the mailboxes your rules sort. Only you can see them.'
-                      : 'See what happened, which rules ran, and what stayed.'}
-              </p>
-            </div>
-            {data &&
-              (view === 'accounts' ? (
-                <button
-                  className='button primary'
-                  onClick={() => setAccountEditor(null)}
-                  disabled={!data.accountsAvailable}
-                >
-                  <Plus size={17} /> Add account
-                </button>
-              ) : (
-                <button
-                  className='button primary'
-                  onClick={() =>
-                    view === 'rules' ? setEditor(null) : queue.mutate('dry_run')
-                  }
-                  disabled={view !== 'rules' && (!canRun || queue.isPending)}
-                >
-                  {view === 'rules' ? <Plus size={17} /> : <Search size={17} />}{' '}
-                  {view === 'rules' ? 'New rule' : 'Preview inbox'}
-                </button>
-              ))}
-          </div>
-          {message && (
-            <div role='alert' className='notice danger'>
-              {message}
-            </div>
-          )}
-          {info && (
-            <div role='status' className='notice'>
-              {info}
-            </div>
-          )}
-          {state.isLoading ? (
-            <div className='empty'>
-              <RefreshCw size={24} className='loading' />
-              <p>Loading your workspace…</p>
-            </div>
-          ) : state.error ? (
-            <div className='welcome-panel'>
-              <span className='large-mail'>
-                <Mail size={34} />
-              </span>
-              <h2>Unable to load your workspace</h2>
-              <p role='alert'>{state.error.message}</p>
-              <button
-                className='button primary'
-                onClick={() => void state.refetch()}
-              >
-                Try again <RefreshCw size={17} />
-              </button>
-            </div>
           ) : (
-            data && (
+            <button
+              className='button primary'
+              onClick={() =>
+                view === 'rules' ? setEditor(null) : queue.mutate('dry_run')
+              }
+              disabled={view !== 'rules' && (!canRun || queue.isPending)}
+            >
+              {view === 'rules' ? <Plus size={17} /> : <Search size={17} />}{' '}
+              {view === 'rules' ? 'New rule' : 'Preview inbox'}
+            </button>
+          ))}
+      </div>
+      {message && (
+        <div role='alert' className='notice danger'>
+          {message}
+        </div>
+      )}
+      {info && (
+        <div role='status' className='notice'>
+          {info}
+        </div>
+      )}
+      {state.isLoading ? (
+        <div className='empty'>
+          <RefreshCw size={24} className='loading' />
+          <p>Loading your workspace…</p>
+        </div>
+      ) : state.error ? (
+        <div className='welcome-panel'>
+          <span className='large-mail'>
+            <Mail size={34} />
+          </span>
+          <h2>Unable to load your workspace</h2>
+          <p role='alert'>{state.error.message}</p>
+          <button
+            className='button primary'
+            onClick={() => void state.refetch()}
+          >
+            Try again <RefreshCw size={17} />
+          </button>
+        </div>
+      ) : (
+        data && (
+          <>
+            {view === 'overview' && (
               <>
-                {view === 'overview' && (
-                  <>
-                    <div className='overview-strip'>
-                      <div>
-                        <span className='stat-icon'>
-                          <SlidersHorizontal size={20} />
-                        </span>
-                        <div>
-                          <span>Active rules</span>
-                          <strong>
-                            {active}
-                            <small> / {data.rules.length}</small>
-                          </strong>
-                        </div>
-                        <Link to='/rules' aria-label='Manage rules'>
-                          <ArrowRight size={18} />
-                        </Link>
-                      </div>
-                      <div>
-                        <span className='stat-icon'>
-                          <FileClock size={20} />
-                        </span>
-                        <div>
-                          <span>Recorded runs</span>
-                          <strong>
-                            {data.runs.length}
-                            <small>
-                              {data.runs.length === 100 ? ' latest' : ''}
-                            </small>
-                          </strong>
-                        </div>
-                        <Link to='/runs' aria-label='View run history'>
-                          <ArrowRight size={18} />
-                        </Link>
-                      </div>
-                      <div>
-                        <span className='stat-icon'>
-                          <ShieldCheck size={20} />
-                        </span>
-                        <div>
-                          <span>Live sorting</span>
-                          <strong className='text-stat'>
-                            {data.liveEnabled ? 'Available' : 'Paused'}
-                          </strong>
-                        </div>
-                        <span
-                          className={
-                            'connection-dot ' +
-                            (data.liveEnabled ? 'connected' : '')
-                          }
-                        />
-                      </div>
+                <div className='overview-strip'>
+                  <div>
+                    <span className='stat-icon'>
+                      <SlidersHorizontal size={20} />
+                    </span>
+                    <div>
+                      <span>Active rules</span>
+                      <strong>
+                        {active}
+                        <small> / {data.rules.length}</small>
+                      </strong>
                     </div>
-                    <section className='inbox-panel'>
-                      <pre className='inbox-illustration' aria-hidden='true'>
-                        {
-                          '  +----------+\n  |  INBOX   |\n  |  >_      |\n[============]'
-                        }
-                      </pre>
-                      <div>
-                        <h2>A little structure. A lot less sorting.</h2>
-                        <p>
-                          Match a sender, choose a folder, then preview.
-                          <br />
-                          Your mail only moves when live sorting is enabled.
-                        </p>
-                        <Link to='/rules' className='text-button'>
-                          Manage your rules <ArrowRight size={16} />
-                        </Link>
-                      </div>
-                      <div className='safety-note'>
-                        <ShieldCheck size={22} />
-                        <strong>Careful by default</strong>
-                        <span>
-                          Uncertain messages
-                          <br />
-                          stay in your inbox.
-                        </span>
-                      </div>
-                    </section>
-                    <div className='section-heading'>
-                      <div>
-                        <h2>Recent activity</h2>
-                        <p>Previews and inbox sweeps, with the details kept.</p>
-                      </div>
-                      <Link to='/runs' className='text-button'>
-                        All runs <ArrowRight size={15} />
-                      </Link>
+                    <Link to='/rules' aria-label='Manage rules'>
+                      <ArrowRight size={18} />
+                    </Link>
+                  </div>
+                  <div>
+                    <span className='stat-icon'>
+                      <FileClock size={20} />
+                    </span>
+                    <div>
+                      <span>Recorded runs</span>
+                      <strong>
+                        {data.runs.length}
+                        <small>
+                          {data.runs.length === 100 ? ' latest' : ''}
+                        </small>
+                      </strong>
                     </div>
-                    <section className='panel'>
-                      <RunList
-                        runs={data.runs.slice(0, 5)}
-                        onOpen={setSelected}
-                      />
-                    </section>
-                    <div className='bottom-grid'>
-                      <section className='panel getting-started'>
-                        <span className='stat-icon'>
-                          <Folder size={21} />
-                        </span>
-                        <h3>Your rules, all together</h3>
-                        <p>
-                          {data.rules.length} rules configured.{' '}
-                          {active
-                            ? `${active} ready for the next run.`
-                            : 'Review and enable a rule to start previewing.'}
-                        </p>
-                        <Link to='/rules' className='text-button'>
-                          Open rules <ArrowRight size={15} />
-                        </Link>
-                      </section>
-                      <section className='panel getting-started'>
-                        <span className='stat-icon'>
-                          <Clock3 size={21} />
-                        </span>
-                        <h3>Ready for a regular sweep</h3>
-                        <p>
-                          Run previews here. Scheduled sorting starts after the
-                          mailbox is connected and verified.
-                        </p>
-                        <button
-                          className='text-button'
-                          disabled={
-                            !canRun || !data.liveEnabled || queue.isPending
-                          }
-                          onClick={() => queue.mutate('live')}
-                        >
-                          <Play size={15} />
-                          Run inbox sweep
-                        </button>
-                      </section>
+                    <Link to='/runs' aria-label='View run history'>
+                      <ArrowRight size={18} />
+                    </Link>
+                  </div>
+                  <div>
+                    <span className='stat-icon'>
+                      <ShieldCheck size={20} />
+                    </span>
+                    <div>
+                      <span>Live sorting</span>
+                      <strong className='text-stat'>
+                        {data.liveEnabled ? 'Available' : 'Paused'}
+                      </strong>
                     </div>
-                  </>
-                )}
-                {view === 'rules' && (
-                  <>
-                    <div className='toolbar'>
-                      <div className='search-field'>
-                        <Search size={17} />
-                        <input
-                          aria-label='Search rules'
-                          placeholder='Search rules, senders or folders'
-                          value={search}
-                          onChange={(e) => setSearch(e.target.value)}
-                        />
-                      </div>
-                      <select
-                        aria-label='Filter rules'
-                        value={filter}
-                        onChange={(e) => setFilter(e.target.value)}
+                    <span
+                      className={
+                        'connection-dot ' +
+                        (data.liveEnabled ? 'connected' : '')
+                      }
+                    />
+                  </div>
+                </div>
+                <section className='inbox-panel'>
+                  <pre className='inbox-illustration' aria-hidden='true'>
+                    {
+                      '  +----------+\n  |  INBOX   |\n  |  >_      |\n[============]'
+                    }
+                  </pre>
+                  <div>
+                    <h2>A little structure. A lot less sorting.</h2>
+                    <p>
+                      Match a sender, choose a folder, then preview.
+                      <br />
+                      Your mail only moves when live sorting is enabled.
+                    </p>
+                    <Link to='/rules' className='text-button'>
+                      Manage your rules <ArrowRight size={16} />
+                    </Link>
+                  </div>
+                  <div className='safety-note'>
+                    <ShieldCheck size={22} />
+                    <strong>Careful by default</strong>
+                    <span>
+                      Uncertain messages
+                      <br />
+                      stay in your inbox.
+                    </span>
+                  </div>
+                </section>
+                <div className='section-heading'>
+                  <div>
+                    <h2>Recent activity</h2>
+                    <p>Previews and inbox sweeps, with the details kept.</p>
+                  </div>
+                  <Link to='/runs' className='text-button'>
+                    All runs <ArrowRight size={15} />
+                  </Link>
+                </div>
+                <section className='panel'>
+                  <RunList runs={data.runs.slice(0, 5)} onOpen={setSelected} />
+                </section>
+                <div className='bottom-grid'>
+                  <section className='panel getting-started'>
+                    <span className='stat-icon'>
+                      <Folder size={21} />
+                    </span>
+                    <h3>Your rules, all together</h3>
+                    <p>
+                      {data.rules.length} rules configured.{' '}
+                      {active
+                        ? `${active} ready for the next run.`
+                        : 'Review and enable a rule to start previewing.'}
+                    </p>
+                    <Link to='/rules' className='text-button'>
+                      Open rules <ArrowRight size={15} />
+                    </Link>
+                  </section>
+                  <section className='panel getting-started'>
+                    <span className='stat-icon'>
+                      <Clock3 size={21} />
+                    </span>
+                    <h3>Ready for a regular sweep</h3>
+                    <p>
+                      Run previews here. Scheduled sorting starts after the
+                      mailbox is connected and verified.
+                    </p>
+                    <button
+                      className='text-button'
+                      disabled={!canRun || !data.liveEnabled || queue.isPending}
+                      onClick={() => queue.mutate('live')}
+                    >
+                      <Play size={15} />
+                      Run inbox sweep
+                    </button>
+                  </section>
+                </div>
+              </>
+            )}
+            {view === 'rules' && (
+              <>
+                <div className='toolbar'>
+                  <div className='search-field'>
+                    <Search size={17} />
+                    <input
+                      aria-label='Search rules'
+                      placeholder='Search rules, senders or folders'
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
+                  <select
+                    aria-label='Filter rules'
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  >
+                    <option value='all'>All rules</option>
+                    <option value='enabled'>Enabled</option>
+                    <option value='paused'>Paused</option>
+                  </select>
+                </div>
+                <section className='panel rule-panel'>
+                  <div className='rule-table-head'>
+                    <span>Rule</span>
+                    <span>Destination</span>
+                    <span>Status</span>
+                    <span />
+                  </div>
+                  {filteredRules.length ? (
+                    filteredRules.map((rule) => (
+                      <button
+                        key={rule.id}
+                        className='rule-row'
+                        onClick={() => setEditor(rule)}
                       >
-                        <option value='all'>All rules</option>
-                        <option value='enabled'>Enabled</option>
-                        <option value='paused'>Paused</option>
-                      </select>
-                    </div>
-                    <section className='panel rule-panel'>
-                      <div className='rule-table-head'>
-                        <span>Rule</span>
-                        <span>Destination</span>
-                        <span>Status</span>
-                        <span />
-                      </div>
-                      {filteredRules.length ? (
-                        filteredRules.map((rule) => (
-                          <button
-                            key={rule.id}
-                            className='rule-row'
-                            onClick={() => setEditor(rule)}
-                          >
-                            <span className='rule-identity'>
-                              <span className={'rule-symbol ' + rule.kind}>
-                                <Mail size={19} />
-                              </span>
-                              <span>
-                                <strong>{rule.name}</strong>
-                                <small>
-                                  {rule.migrationRequired
-                                    ? 'Private definition needs migration'
-                                    : rule.kind === 'conditions'
-                                      ? 'Custom conditions'
-                                      : rule.value}
-                                </small>
-                              </span>
-                            </span>
-                            <span className='rule-folder'>
-                              <Folder size={15} />
-                              <span>
-                                {rule.destination.replace('INBOX/', '')}
-                                <small>{scopeLabel(rule, data.accounts)}</small>
-                              </span>
-                            </span>
-                            <Badge
-                              value={rule.enabled ? 'enabled' : 'paused'}
-                            />
-                            <ChevronRight size={17} />
-                          </button>
-                        ))
-                      ) : (
-                        <div className='empty'>
-                          <Search size={28} />
-                          <h3>
-                            {search ? 'No matching rules' : 'No rules here yet'}
-                          </h3>
-                          <p>
-                            {search
-                              ? 'Try a different sender, name or folder.'
-                              : 'Add your first rule to start organising mail.'}
-                          </p>
-                        </div>
-                      )}
-                    </section>
-                    <div className='rules-footer'>
-                      <ShieldCheck size={16} />
+                        <span className='rule-identity'>
+                          <span className={'rule-symbol ' + rule.kind}>
+                            <Mail size={19} />
+                          </span>
+                          <span>
+                            <strong>{rule.name}</strong>
+                            <small>
+                              {rule.migrationRequired
+                                ? 'Private definition needs migration'
+                                : rule.kind === 'conditions'
+                                  ? 'Custom conditions'
+                                  : rule.value}
+                            </small>
+                          </span>
+                        </span>
+                        <span className='rule-folder'>
+                          <Folder size={15} />
+                          <span>
+                            {rule.destination.replace('INBOX/', '')}
+                            <small>{scopeLabel(rule, data.accounts)}</small>
+                          </span>
+                        </span>
+                        <Badge value={rule.enabled ? 'enabled' : 'paused'} />
+                        <ChevronRight size={17} />
+                      </button>
+                    ))
+                  ) : (
+                    <div className='empty'>
+                      <Search size={28} />
+                      <h3>
+                        {search ? 'No matching rules' : 'No rules here yet'}
+                      </h3>
                       <p>
-                        Rules never delete mail or change its read status.
-                        Conflicting matches stay in your inbox.
+                        {search
+                          ? 'Try a different sender, name or folder.'
+                          : 'Add your first rule to start organising mail.'}
                       </p>
                     </div>
-                  </>
-                )}
-                {view === 'accounts' && (
-                  <AccountList
-                    state={data}
-                    onOpen={(a) => setAccountEditor(a)}
-                    onAdd={() => setAccountEditor(null)}
-                  />
-                )}
-                {view === 'runs' && (
-                  <>
-                    <div className='toolbar'>
-                      <div className='search-field'>
-                        <Search size={17} />
-                        <input
-                          aria-label='Search runs'
-                          placeholder='Search by status, mode or run ID'
-                          value={search}
-                          onChange={(e) => setSearch(e.target.value)}
-                        />
-                      </div>
-                      <select
-                        aria-label='Filter runs'
-                        value={filter}
-                        onChange={(e) => setFilter(e.target.value)}
-                      >
-                        <option value='all'>All statuses</option>
-                        {[
-                          'queued',
-                          'running',
-                          'succeeded',
-                          'partial',
-                          'failed',
-                          'interrupted'
-                        ].map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        className='button secondary'
-                        disabled={
-                          !canRun || !data.liveEnabled || queue.isPending
-                        }
-                        onClick={() => queue.mutate('live')}
-                      >
-                        <Play size={15} />
-                        Run sweep
-                      </button>
-                    </div>
-                    <section className='panel'>
-                      <RunList runs={filteredRuns} onOpen={setSelected} />
-                    </section>
-                    <p className='footnote'>
-                      Showing up to 100 recent runs. Times shown in
-                      Europe/London.
-                    </p>
-                  </>
-                )}
+                  )}
+                </section>
+                <div className='rules-footer'>
+                  <ShieldCheck size={16} />
+                  <p>
+                    Rules never delete mail or change its read status.
+                    Conflicting matches stay in your inbox.
+                  </p>
+                </div>
               </>
-            )
-          )}
-          <footer className='page-footer'>
-            <span>Postroom</span>
-            <span>Simple rules. A clear paper trail.</span>
-          </footer>
-        </main>
-      </div>
+            )}
+            {view === 'accounts' && (
+              <AccountList
+                state={data}
+                onOpen={(a) => setAccountEditor(a)}
+                onAdd={() => setAccountEditor(null)}
+              />
+            )}
+            {view === 'runs' && (
+              <>
+                <div className='toolbar'>
+                  <div className='search-field'>
+                    <Search size={17} />
+                    <input
+                      aria-label='Search runs'
+                      placeholder='Search by status, mode or run ID'
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
+                  <select
+                    aria-label='Filter runs'
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  >
+                    <option value='all'>All statuses</option>
+                    {[
+                      'queued',
+                      'running',
+                      'succeeded',
+                      'partial',
+                      'failed',
+                      'interrupted'
+                    ].map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    className='button secondary'
+                    disabled={!canRun || !data.liveEnabled || queue.isPending}
+                    onClick={() => queue.mutate('live')}
+                  >
+                    <Play size={15} />
+                    Run sweep
+                  </button>
+                </div>
+                <section className='panel'>
+                  <RunList runs={filteredRuns} onOpen={setSelected} />
+                </section>
+                <p className='footnote'>
+                  Showing up to 100 recent runs. Times shown in Europe/London.
+                </p>
+              </>
+            )}
+          </>
+        )
+      )}
       {editor !== undefined && (
         <RuleEditor
           rule={editor}
@@ -1544,6 +1391,6 @@ function Workspace({
           }
         />
       )}
-    </div>
+    </AppShell>
   )
 }
