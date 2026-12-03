@@ -18,7 +18,7 @@ Provide server secrets at runtime through the host's existing protected env/secr
 4. Run `bun server/worker.ts` as a separate supervised process/container to drain UI-requested runs. It polls every two seconds and handles one mailbox run at a time.
 5. `/healthz` verifies database connectivity. Also monitor worker liveness and queued/running run age: a healthy web process does not imply a healthy worker.
 
-Each web process has a Postgres pool of at most five connections; a worker reserves one of its five for the mailbox lock. Use one worker initially. All processes pointing at this database must represent the same mailbox.
+The web pool is capped at three connections. One serial worker uses two (one reserved advisory-lock session and one work connection); acceptance and migration scripts use one each. Sequential deployment maintenance plus web and worker use at most six runtime connections, leaving two of the role limit of eight for operator work. Owner migrations use their separate role and run while both services are stopped. Use one worker initially. All processes pointing at this database must represent the same mailbox.
 
 ## Authentication
 
