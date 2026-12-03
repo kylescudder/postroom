@@ -9,11 +9,10 @@ Use **Bun 1.4.4**. Run `bun install --frozen-lockfile`, copy `.env.example` to `
 ```sh
 docker run -d --name postroom-db -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postroom -p 5432:5432 postgres:18-alpine
 bun run db:migrate
-bun run db:seed
 bun run dev
 ```
 
-Open http://localhost:3016. An optional fictional example starts paused; no personal rules are shipped. Create your own rule and enable it before requesting a preview. The UI uses the real database; it never manufactures run results. Start `bun run worker` separately to process queued requests. Both processes must use the same database and environment.
+Open http://localhost:3016 and sign in. After signing in, `bun run db:seed you@example.com` optionally adds a paused fictional example for that user; no personal rules are shipped. Add a mail account, then create your own rule and enable it before requesting a preview. The UI uses the real database; it never manufactures run results. Start `bun run worker` separately to process queued requests. Both processes must use the same database and environment.
 
 For an isolated preview with synthetic mail and a disposable database, use `bun e2e/run.ts --preview`. It creates a loopback-only fixture server, prints its URL and validates fixture identity with Better Auth's verifier. It does not connect to your mailbox. Stop it with Ctrl-C.
 
@@ -36,7 +35,17 @@ Tests provision disposable Postgres clusters using `initdb` and `pg_ctl` (Homebr
 
 Drizzle owns [src/server/schema.ts](src/server/schema.ts). Generate migrations with `bun run db:generate`, commit them and apply with `bun run db:migrate`. Migrations are additive. Column removal takes two releases: stop using it first, drop it after that image is deployed. Rule revisions and run snapshots are immutable through application operations. Run history shows the latest 100 runs, with individual detail by run ID through the API.
 
-One service database represents **one mailbox**. Each run snapshots its rules. A dedicated Postgres session advisory lock serializes workers. Move intents are written before mailbox mutation, and pending or uncertain intents block subsequent live execution. A database restore cannot undo mailbox moves.
+## Users and mail accounts
+
+Everything is scoped to the signed-in user: each user sees and changes only their own mail accounts, rules, revisions and runs. Users add IMAP accounts on the **Mail accounts** page (name, server, port, username, password). Saving checks the connection read-only: TLS with certificate verification against the entered server name, a successful login, IMAP MOVE support and a read-only INBOX open. Failures show a fixed explanation; provider error text is never shown or stored.
+
+Passwords are sealed with AES-256-GCM using the host-only `MAILBOX_ENCRYPTION_KEY`, bound to the owning user and account ID, and are never returned to the browser. Leaving the password blank on edit keeps the stored one. Server names must be names, not IP addresses, and every DNS answer must be a public address: Postroom refuses loopback, private, link-local, CGNAT and similar ranges, so accounts cannot reach Herman, its containers or the LAN. Each user can connect up to ten accounts.
+
+Each rule applies to **all** of its owner's accounts (including ones added later) or to **selected** accounts. Enabling a rule requires that choice. Runs are per account: a preview queues one run for each account with enabled rules, and each run snapshots only the rules that apply to that account and uses that account's credentials. An account cannot be deleted while a rule selects it, while it has queued or running runs, or while it has unresolved move attempts; deleting keeps run history (with the account name).
+
+Rules created before per-user scoping have no owner and are hidden. An operator assigns them, unchanged and paused, with `bun server/assign-rules.ts owner@example.com --apply` after that person has signed in.
+
+Each run snapshots its rules. A dedicated Postgres session advisory lock serializes workers across all accounts. Move intents are written before mailbox mutation, and pending or uncertain intents block subsequent live execution for the same account. A database restore cannot undo mailbox moves.
 
 ## Deployment
 
@@ -45,10 +54,13 @@ Deployment belongs to Herman. Build and migration instructions, scheduling, secr
 ## Arrival-triggered rules
 
 Set `MAIL_WATCH_ENABLED=true` on the continuous worker (`bun run worker`) to
-watch INBOX using IMAP IDLE. Arrival notifications queue the existing rule runner;
-no SMTP forwarding or public webhook endpoint is needed. The watcher uses a
-separate read-only IMAPS connection with the same credentials and TLS verification
-as the runner. Servers without IDLE use ImapFlow's polling fallback.
+watch every mail account's INBOX using IMAP IDLE. Arrival notifications queue the
+existing rule runner for that account only; no SMTP forwarding or public webhook
+endpoint is needed. Each account gets a separate read-only IMAPS connection with
+its own credentials and the same TLS and address checks as the runner. The worker
+reloads the account list every 30 seconds, so added, edited and removed accounts
+are picked up without a restart, and records each listener's state for the
+accounts page. Servers without IDLE use ImapFlow's polling fallback.
 
 Arrivals are grouped over three seconds and queued on the next worker poll
 (normally within another two seconds). Runs remain serial; a busy worker processes
@@ -59,8 +71,8 @@ INBOX using the normal candidate limits, rather than only the triggering email.
 
 The listener reconnects with backoff (one second up to one minute), queues a
 catch-up after startup/reconnection, and requests another sweep every 15 minutes.
-Temporary queue failures retry after 30 seconds. Paused rules do not create
-automatic runs. Automatic runs appear in run
+Temporary queue failures retry after 30 seconds. Paused rules, and rules that do
+not apply to the account, do not create automatic runs. Automatic runs appear in run
 history with trigger `imap` and use previews unless `MAIL_MOVES_ENABLED=true`;
 the runner's live-move checks still apply. `--once` and `--schedule` do not start
 the listener. Listening defaults off; enabling it on Herman requires updating the
@@ -68,27 +80,25 @@ worker's runtime environment and restarting that worker.
 
 ## Runtime configuration
 
-| Variable                 | Required   | Purpose                                                              |
-| ------------------------ | ---------- | -------------------------------------------------------------------- |
-| `DATABASE_URL`           | yes        | Dedicated Postgres service database                                  |
-| `APP_ORIGIN`             | yes        | Exact external origin; https in production                           |
-| `BETTER_AUTH_URL`        | yes        | Must equal APP_ORIGIN; HTTPS in production                           |
-| `BETTER_AUTH_SECRET`     | yes        | Stable random secret, at least 32 characters; runtime only           |
-| `BREVO_API_KEY`          | yes        | Transactional email API key; runtime only                            |
-| `AUTH_EMAIL_FROM`        | yes        | App sender on an authenticated domain                                |
-| `AUTH_EMAIL_DAILY_LIMIT` | 40         | Per-app daily email budget                                           |
-| `AUTH_ALLOWED_EMAILS`    | yes        | Comma-separated permitted verified email addresses; empty denies all |
-| `HOST`                   | optional   | Listen address, defaults to loopback; container uses `0.0.0.0`       |
-| `PORT`                   | optional   | Web port, defaults to `3016`                                         |
-| `MAIL_WATCH_ENABLED`     | optional   | Arrival-triggered runs in the continuous worker; defaults off        |
-| `MAIL_MOVES_ENABLED`     | optional   | Only literal `true` permits live requests; defaults off              |
-| `IMAP_HOST`              | worker     | IMAPS server; certificate verification is mandatory                  |
-| `IMAP_PORT`              | optional   | IMAPS port, defaults to `993`                                        |
-| `IMAP_USER`              | worker     | Mailbox login                                                        |
-| `IMAP_PASSWORD`          | worker     | Mailbox password from host-managed secrets                           |
-| `IMAP_CA_CERT`           | optional   | PEM CA for a private IMAP server; never disables verification        |
-| `MAX_CANDIDATES`         | optional   | Per-pass processing limit, defaults to `2000`                        |
-| `SOURCE_REVISION`        | production | Immutable source/image identifier saved with runs                    |
+| Variable                   | Required   | Purpose                                                               |
+| -------------------------- | ---------- | --------------------------------------------------------------------- |
+| `DATABASE_URL`             | yes        | Dedicated Postgres service database                                   |
+| `APP_ORIGIN`               | yes        | Exact external origin; https in production                            |
+| `BETTER_AUTH_URL`          | yes        | Must equal APP_ORIGIN; HTTPS in production                            |
+| `BETTER_AUTH_SECRET`       | yes        | Stable random secret, at least 32 characters; runtime only            |
+| `BREVO_API_KEY`            | yes        | Transactional email API key; runtime only                             |
+| `AUTH_EMAIL_FROM`          | yes        | App sender on an authenticated domain                                 |
+| `AUTH_EMAIL_DAILY_LIMIT`   | 40         | Per-app daily email budget                                            |
+| `AUTH_ALLOWED_EMAILS`      | yes        | Comma-separated permitted verified email addresses; empty denies all  |
+| `HOST`                     | optional   | Listen address, defaults to loopback; container uses `0.0.0.0`        |
+| `PORT`                     | optional   | Web port, defaults to `3016`                                          |
+| `MAIL_WATCH_ENABLED`       | optional   | Arrival-triggered runs in the continuous worker; defaults off         |
+| `MAIL_MOVES_ENABLED`       | optional   | Only literal `true` permits live requests; defaults off               |
+| `MAILBOX_ENCRYPTION_KEY`   | accounts   | 32 random bytes, base64; seals account passwords (web and worker)     |
+| `IMAP_CA_CERT`             | optional   | Extra PEM CA trusted for every account; never disables verification   |
+| `IMAP_ALLOW_PRIVATE_HOSTS` | tests only | `true` permits loopback/private mail servers; never set in production |
+| `MAX_CANDIDATES`           | optional   | Per-pass processing limit, defaults to `2000`                         |
+| `SOURCE_REVISION`          | production | Immutable source/image identifier saved with runs                     |
 
 Never commit `.env`. Email bodies, snippets, credentials and raw protocol logs are not saved. Subjects and message dates are private operational data; restrict database/report access and backups.
 
@@ -136,7 +146,7 @@ Conflicting destinations or KEEP decisions leave messages in INBOX. Safe reads u
 ]
 ```
 
-Validate with `bun run db:import /private/rules.json`; apply explicitly with `--apply`. The importer validates the entire batch and writes atomically under the mailbox lock. Unique names match existing rules and create new revisions; other names create rules. Imports always pause every imported rule and preserve prior revisions and run snapshots. Duplicate names are rejected. Keep import files outside Git and deployment images.
+Validate with `bun run db:import /private/rules.json owner@example.com`; apply explicitly with `--apply`. Rules belong to that signed-in user; selected account IDs must be theirs. The importer validates the entire batch and writes atomically under the mailbox lock. Unique names match that user's existing rules and create new revisions; other names create rules. Imports always pause every imported rule and preserve prior revisions and run snapshots. Duplicate names are rejected. Keep import files outside Git and deployment images.
 
 Old unsupported policy definitions appear paused with a migration notice. They are never interpreted by provider-specific fallback code. Rebuild their conditions in the editor or import reviewed private definitions; do not enable until a preview confirms behavior. Existing queued snapshots with unsupported definitions fail before mailbox access. Historical snapshots remain readable and unchanged. No SQL schema migration is needed for the versioned JSON definition change.
 

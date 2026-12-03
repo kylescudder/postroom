@@ -13,12 +13,12 @@ docker build -t postroom:<revision> .
 Provide server secrets at runtime through the host's existing protected env/secret mechanism. Never pass private keys or mailbox passwords as build arguments. Set `SOURCE_REVISION` to the immutable source commit/image revision. Use the same env file and database for migrations, web and worker.
 
 1. Back up the database and run `bun server/migrate.ts` from the new image before swapping the web image.
-2. Use the site or `bun server/import-rules.ts /private/rules.json --apply` to create private rules. The importer creates new revisions for matching unique names and always pauses imports. `bun server/seed.ts` is optional and creates only a fictional paused example in an empty database. Do not seed E2E fixtures in production.
+2. Use the site or `bun server/import-rules.ts /private/rules.json owner@example.com --apply` to create private rules for a signed-in user. The importer creates new revisions for that user's matching unique names and always pauses imports. `bun server/seed.ts owner@example.com` is optional and creates only a fictional paused example for a user with no rules. Do not seed E2E fixtures in production.
 3. Run the image's default command for web service, proxying its port `3016` through the existing host routing with TLS.
 4. Run `bun server/worker.ts` as a separate supervised process/container to drain UI-requested runs. It polls every two seconds and handles one mailbox run at a time.
 5. `/healthz` verifies database connectivity. Also monitor worker liveness and queued/running run age: a healthy web process does not imply a healthy worker.
 
-The web pool is capped at three connections. One serial worker uses two (one reserved advisory-lock session and one work connection); acceptance and migration scripts use one each. Sequential deployment maintenance plus web and worker use at most six runtime connections, leaving two of the role limit of eight for operator work. Owner migrations use their separate role and run while both services are stopped. Use one worker initially. All processes pointing at this database must represent the same mailbox.
+The web pool is capped at three connections. One serial worker uses two (one reserved advisory-lock session and one work connection); acceptance and migration scripts use one each. Sequential deployment maintenance plus web and worker use at most six runtime connections, leaving two of the role limit of eight for operator work. Owner migrations use their separate role and run while both services are stopped. Use one worker. It serves every user's mail accounts serially.
 
 ## Authentication
 
@@ -30,13 +30,15 @@ Authenticate the sender domain in Brevo. Verify actual email delivery, sign-in, 
 
 ## Mailbox and scheduling
 
-Retrieve mailbox credentials through the host's existing noninteractive secret mechanism. The Mac's service-token file is not a deployment dependency. Require IMAPS certificate verification and server MOVE capability. Verify exact source UIDVALIDITY and folder names using read-only operations first.
+Users add their own IMAP accounts on the site; mailbox credentials are no longer host environment variables (`IMAP_HOST`, `IMAP_USER`, `IMAP_PASSWORD` and `IMAP_PORT` are ignored). Generate `MAILBOX_ENCRYPTION_KEY` once (`openssl rand -base64 32`) and give the same value to web and worker through the protected env file. Back it up with the other runtime secrets: without it, stored account passwords cannot be decrypted and users must re-enter them. Changing it has the same effect. Without the key the accounts page explains that accounts are unavailable and no account can be saved or used.
 
-UI previews queue `dry_run` requests and need the continuous worker. A host scheduler may enqueue and drain one daily preview with `bun server/worker.ts --schedule` or, **only after cutover**, one live sweep with `bun server/worker.ts --schedule --live`. Use a timer with **10:00 Europe/London** and explicit DST handling. Do not silently use UTC for this local-time schedule. Do not run a loop to replay missed daily slots; one catch-up request suffices.
+Accounts require IMAPS with certificate verification, MOVE support and a public server address. Rules created before per-user scoping are hidden until assigned with `bun server/assign-rules.ts owner@example.com` (dry run) and `--apply`, after that user has signed in; assignment keeps them paused.
+
+UI previews queue one `dry_run` request per mail account with enabled rules and need the continuous worker. A host scheduler may enqueue and drain one daily preview per account with `bun server/worker.ts --schedule` or, **only after cutover**, one live sweep with `bun server/worker.ts --schedule --live`. Use a timer with **10:00 Europe/London** and explicit DST handling. Do not silently use UTC for this local-time schedule. Do not run a loop to replay missed daily slots; one catch-up request suffices.
 
 For arrival-triggered execution, set `MAIL_WATCH_ENABLED=true` on the continuous
-worker and restart it. This adds one read-only IMAPS connection; check the
-provider's connection allowance. Keep a single continuous worker. The listener
+worker and restart it. This adds one read-only IMAPS connection per mail account;
+check each provider's connection allowance. Keep a single continuous worker. The listener
 uses IDLE where available (ImapFlow polls otherwise), groups arrivals over three
 seconds and queues on the next two-second worker cycle. Automatic runs use trigger
 `imap`, preview mode until `MAIL_MOVES_ENABLED=true`, and the existing serial

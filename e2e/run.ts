@@ -21,15 +21,15 @@ try {
     E2E_USERNAME: 'operator@example.test',
     E2E_PASSWORD: randomBytes(24).toString('base64url'),
     MAIL_MOVES_ENABLED: 'false',
+    MAILBOX_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     SOURCE_REVISION: process.env.SOURCE_REVISION || 'working-tree'
   }
   await mkdir(process.env.E2E_ARTIFACT_DIR || 'artifacts/e2e', {
     recursive: true
   })
   await command(['bun', 'run', 'db:migrate'], env)
-  await command(['bun', 'run', 'db:seed'], env)
-  await command(['bun', 'e2e/seed.ts'], env)
   await command(['bun', 'e2e/auth-fixture.ts'], env)
+  await command(['bun', 'e2e/seed.ts'], env)
   await command(['bun', 'run', 'build'], env)
   worker = Bun.spawn(['bun', 'e2e/worker.ts'], {
     env,

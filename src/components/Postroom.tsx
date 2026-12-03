@@ -31,10 +31,21 @@ import {
   Sun,
   X,
   Play,
-  RefreshCw
+  RefreshCw,
+  Server,
+  Trash2,
+  PlugZap,
+  AtSign
 } from 'lucide-react'
 import { ConditionEditor } from './ConditionEditor'
-import { ruleInput, type Rule, type RuleDefinition } from '../lib/rules'
+import {
+  accountChoiceMessage,
+  accountChoiceMissing,
+  ruleInput,
+  type Rule,
+  type RuleDefinition
+} from '../lib/rules'
+import { accountInput, type MailAccount } from '../lib/accounts'
 import type { getRun, listRuns, history } from '../server/store'
 
 type Run = Awaited<ReturnType<typeof listRuns>>[number]
@@ -43,9 +54,11 @@ type Revision = Awaited<ReturnType<typeof history>>[number]
 type State = {
   rules: Rule[]
   runs: Run[]
+  accounts: MailAccount[]
   liveEnabled: boolean
-  mailboxConfigured: boolean
+  accountsAvailable: boolean
 }
+type View = 'overview' | 'rules' | 'runs' | 'accounts'
 class RequestError extends Error {
   constructor(
     message: string,
@@ -88,14 +101,28 @@ const modes: Record<RuleDefinition['kind'], string> = {
   conditions: 'Custom conditions'
 }
 
-function Badge({ value }: { value: string }) {
+function Badge({ value, label }: { value: string; label?: string }) {
   return (
     <span className={'badge ' + value}>
       <span />
-      {status(value)}
+      {label ?? status(value)}
     </span>
   )
 }
+const accountBadge = (a: MailAccount) =>
+  a.checkStatus === 'ok'
+    ? { value: 'succeeded', label: 'connected' }
+    : a.checkStatus === 'failed'
+      ? { value: 'failed', label: 'failed' }
+      : { value: 'queued', label: 'unchecked' }
+const scopeLabel = (rule: Rule, accounts: MailAccount[]) =>
+  rule.accountScope === 'all'
+    ? 'All mail accounts'
+    : rule.accountIds.length
+      ? rule.accountIds
+          .map((id) => accounts.find((a) => a.id === id)?.name || 'Removed')
+          .join(', ')
+      : 'No mail account chosen'
 function Dialog({
   title,
   children,
@@ -129,10 +156,12 @@ function Dialog({
 }
 function RuleEditor({
   rule,
+  accounts,
   onClose,
   onSaved
 }: {
   rule: Rule | null
+  accounts: MailAccount[]
   onClose: () => void
   onSaved: () => void
 }) {
@@ -146,7 +175,10 @@ function RuleEditor({
       enabled: false,
       subjectContains: '',
       keepSubjects: [],
-      replyDomain: ''
+      replyDomain: '',
+      accountScope: 'selected',
+      // A single account is the obvious default; with several, choose explicitly.
+      accountIds: accounts.length === 1 ? [accounts[0].id] : []
     }
   )
   const [error, setError] = useState('')
@@ -183,6 +215,10 @@ function RuleEditor({
     })
     if (!parsed.success) {
       setError(parsed.error.issues.map((i) => i.message).join('. '))
+      return
+    }
+    if (accountChoiceMissing(parsed.data)) {
+      setError(accountChoiceMessage)
       return
     }
     setError('')
@@ -269,8 +305,67 @@ function RuleEditor({
               placeholder='INBOX/Receipts/Example'
             />
           </div>
-          <small>The folder must already exist in your mailbox.</small>
+          <small>The folder must already exist in each chosen mailbox.</small>
         </label>
+        <fieldset className='account-scope'>
+          <legend>Applies to</legend>
+          {accounts.length ? (
+            <>
+              <label className='check-row'>
+                <input
+                  type='radio'
+                  name='account-scope'
+                  checked={form.accountScope === 'all'}
+                  onChange={() => field('accountScope', 'all')}
+                />
+                <span>
+                  All my mail accounts
+                  <small>Includes accounts you add later.</small>
+                </span>
+              </label>
+              <label className='check-row'>
+                <input
+                  type='radio'
+                  name='account-scope'
+                  checked={form.accountScope === 'selected'}
+                  onChange={() => field('accountScope', 'selected')}
+                />
+                Selected accounts
+              </label>
+              {form.accountScope === 'selected' && (
+                <div className='account-choices'>
+                  {accounts.map((a) => (
+                    <label key={a.id} className='check-row'>
+                      <input
+                        type='checkbox'
+                        checked={form.accountIds.includes(a.id)}
+                        onChange={(e) =>
+                          field(
+                            'accountIds',
+                            e.target.checked
+                              ? [...form.accountIds, a.id]
+                              : form.accountIds.filter((id) => id !== a.id)
+                          )
+                        }
+                      />
+                      <span>
+                        {a.name}
+                        <small>{a.username}</small>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className='muted'>
+              Add a mail account before enabling rules.{' '}
+              <Link to='/accounts' className='text-button'>
+                Mail accounts <ArrowRight size={14} />
+              </Link>
+            </p>
+          )}
+        </fieldset>
         <details className='exceptions'>
           <summary>Conditions & keep exceptions</summary>
           <label>
@@ -404,6 +499,7 @@ function RunDetails({ run, onClose }: { run: Run; onClose: () => void }) {
           <div className='run-metadata'>
             <Badge value={detail.status} />
             <span>{date(detail.createdAt)} · Europe/London</span>
+            <span>{detail.accountName || 'No mail account'}</span>
             <span>
               {detail.snapshot.filter((r) => r.enabled).length} active rules
             </span>
@@ -506,8 +602,16 @@ function RunList({
           <span className='run-label'>
             <strong>
               {run.mode === 'dry_run' ? 'Inbox preview' : 'Inbox sweep'}
+              {run.accountName ? ' · ' + run.accountName : ''}
             </strong>
-            <small>{date(run.createdAt)}</small>
+            <small>
+              {date(run.createdAt)}
+              {run.trigger === 'imap'
+                ? ' · new mail'
+                : run.trigger === 'schedule'
+                  ? ' · scheduled'
+                  : ''}
+            </small>
           </span>
           <span className='run-count'>
             {run.counts.moved || run.counts.would_move || 0}
@@ -530,11 +634,323 @@ function RunList({
     </div>
   )
 }
-export function Postroom({
-  view = 'overview'
+const listenerText = (a: MailAccount) => {
+  if (!a.listenerStatus || !a.listenerAt) return ''
+  if (Date.now() - new Date(a.listenerAt).getTime() > 600_000) return ''
+  return a.listenerStatus === 'listening'
+    ? 'Watching for new mail'
+    : 'Reconnecting to watch for new mail'
+}
+function AccountList({
+  state,
+  onOpen,
+  onAdd
 }: {
-  view?: 'overview' | 'rules' | 'runs'
+  state: State
+  onOpen: (account: MailAccount) => void
+  onAdd: () => void
 }) {
+  return (
+    <>
+      {!state.accountsAvailable && (
+        <div role='status' className='notice'>
+          Mail accounts are not available yet. The server needs its mailbox
+          encryption key before passwords can be stored.
+        </div>
+      )}
+      <section className='panel rule-panel'>
+        <div className='rule-table-head'>
+          <span>Account</span>
+          <span>Server</span>
+          <span>Status</span>
+          <span />
+        </div>
+        {state.accounts.length ? (
+          state.accounts.map((account) => {
+            const badge = accountBadge(account)
+            const listening = listenerText(account)
+            return (
+              <button
+                key={account.id}
+                className='rule-row'
+                onClick={() => onOpen(account)}
+              >
+                <span className='rule-identity'>
+                  <span className='rule-symbol'>
+                    <AtSign size={19} />
+                  </span>
+                  <span>
+                    <strong>{account.name}</strong>
+                    <small>{account.username}</small>
+                  </span>
+                </span>
+                <span className='rule-folder'>
+                  <Server size={15} />
+                  <span>
+                    {account.host}
+                    {account.port !== 993 ? ':' + account.port : ''}
+                    {listening && <small>{listening}</small>}
+                  </span>
+                </span>
+                <Badge value={badge.value} label={badge.label} />
+                <ChevronRight size={17} />
+              </button>
+            )
+          })
+        ) : (
+          <div className='empty'>
+            <AtSign size={28} />
+            <h3>No mail accounts yet</h3>
+            <p>
+              Connect a mailbox with its IMAP server details.
+              <br />
+              Your rules can then sort one account or several.
+            </p>
+            {state.accountsAvailable && (
+              <button className='button secondary' onClick={onAdd}>
+                <Plus size={16} /> Add account
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+      <div className='rules-footer'>
+        <ShieldCheck size={16} />
+        <p>
+          Passwords are encrypted on the server and never shown again. Use an
+          app password where your provider offers one. Postroom only reads your
+          inbox and never deletes mail.
+        </p>
+      </div>
+    </>
+  )
+}
+function AccountEditor({
+  account,
+  onClose,
+  onChanged
+}: {
+  account: MailAccount | null
+  onClose: () => void
+  onChanged: () => void
+}) {
+  const [current, setCurrent] = useState(account)
+  const [form, setForm] = useState({
+    name: account?.name || '',
+    host: account?.host || '',
+    port: String(account?.port || 993),
+    username: account?.username || '',
+    password: ''
+  })
+  const [error, setError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const errorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (error) errorRef.current?.focus()
+  }, [error])
+  const after = (saved: MailAccount) => {
+    setCurrent(saved)
+    setForm((f) => ({ ...f, password: '' }))
+    setError('')
+    onChanged()
+  }
+  const save = useMutation({
+    mutationFn: () =>
+      request<MailAccount>(
+        current ? 'accounts/' + current.id : 'accounts',
+        current ? 'PATCH' : 'POST',
+        { ...form, port: Number(form.port), revision: current?.revision }
+      ),
+    onSuccess: (saved) => {
+      after(saved)
+      if (saved.checkStatus === 'ok') onClose()
+    },
+    onError: (e) => setError(e.message)
+  })
+  const test = useMutation({
+    mutationFn: () =>
+      request<MailAccount>('accounts/' + current!.id + '/test', 'POST', {}),
+    onSuccess: after,
+    onError: (e) => setError(e.message)
+  })
+  const remove = useMutation({
+    mutationFn: () => request('accounts/' + current!.id, 'DELETE'),
+    onSuccess: () => {
+      onChanged()
+      onClose()
+    },
+    onError: (e) => {
+      setConfirmDelete(false)
+      setError(e.message)
+    }
+  })
+  const busy = save.isPending || test.isPending || remove.isPending
+  const field = (key: keyof typeof form, value: string) =>
+    setForm((f) => ({ ...f, [key]: value }))
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const parsed = accountInput.safeParse(form)
+    if (!parsed.success) {
+      setError(parsed.error.issues.map((i) => i.message).join('. '))
+      return
+    }
+    if (!current && !form.password) {
+      setError('Enter the mailbox password.')
+      return
+    }
+    setError('')
+    save.mutate()
+  }
+  return (
+    <Dialog
+      title={current ? 'Edit mail account' : 'Add mail account'}
+      onClose={onClose}
+    >
+      <form onSubmit={submit} noValidate autoComplete='off'>
+        <p className='muted form-intro'>
+          Use your provider&apos;s IMAP settings. Postroom checks the connection
+          when you save.
+        </p>
+        {error && (
+          <div
+            role='alert'
+            ref={errorRef}
+            tabIndex={-1}
+            className='notice danger'
+          >
+            {error}
+          </div>
+        )}
+        {current &&
+          !error &&
+          (current.checkStatus === 'ok' ? (
+            <div role='status' className='notice'>
+              Connected. Postroom can read this inbox.
+            </div>
+          ) : current.checkStatus === 'failed' ? (
+            <div role='status' className='notice danger'>
+              {current.checkMessage || 'The last connection check failed.'}
+            </div>
+          ) : (
+            <div role='status' className='notice'>
+              This account has not been checked yet.
+            </div>
+          ))}
+        <label>
+          Account name
+          <input
+            value={form.name}
+            onChange={(e) => field('name', e.target.value)}
+            placeholder='e.g. Personal'
+            maxLength={60}
+          />
+        </label>
+        <div className='form-grid server-grid'>
+          <label>
+            IMAP server
+            <input
+              value={form.host}
+              onChange={(e) => field('host', e.target.value)}
+              placeholder='imap.example.com'
+              autoCapitalize='none'
+              spellCheck={false}
+            />
+          </label>
+          <label>
+            Port
+            <input
+              value={form.port}
+              onChange={(e) => field('port', e.target.value)}
+              inputMode='numeric'
+              maxLength={5}
+            />
+          </label>
+        </div>
+        <label>
+          Username
+          <input
+            value={form.username}
+            onChange={(e) => field('username', e.target.value)}
+            placeholder='you@example.com'
+            autoCapitalize='none'
+            spellCheck={false}
+            autoComplete='off'
+          />
+        </label>
+        <label>
+          Password
+          <input
+            type='password'
+            value={form.password}
+            onChange={(e) => field('password', e.target.value)}
+            placeholder={
+              current ? 'Leave blank to keep the current password' : ''
+            }
+            autoComplete='new-password'
+          />
+          <small>
+            Encrypted on the server and never shown again. An app password is
+            recommended.
+          </small>
+        </label>
+        {current && confirmDelete && (
+          <div role='alert' className='notice danger'>
+            Delete {current.name}? Rules that use only this account must be
+            changed first. Run history is kept.
+            <div className='inline-actions'>
+              <button
+                type='button'
+                className='button secondary'
+                onClick={() => setConfirmDelete(false)}
+              >
+                Keep account
+              </button>
+              <button
+                type='button'
+                className='button danger'
+                disabled={busy}
+                onClick={() => remove.mutate()}
+              >
+                {remove.isPending ? 'Deleting…' : 'Yes, delete account'}
+              </button>
+            </div>
+          </div>
+        )}
+        <footer className='dialog-footer'>
+          {current && (
+            <>
+              <button
+                type='button'
+                className='icon-button footer-start'
+                aria-label='Delete account'
+                disabled={busy}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={17} />
+              </button>
+              <button
+                type='button'
+                className='button secondary'
+                disabled={busy}
+                onClick={() => test.mutate()}
+              >
+                <PlugZap size={16} />
+                {test.isPending ? 'Testing…' : 'Test connection'}
+              </button>
+            </>
+          )}
+          <button type='button' className='button secondary' onClick={onClose}>
+            {current ? 'Done' : 'Cancel'}
+          </button>
+          <button className='button primary' disabled={busy}>
+            {save.isPending ? 'Checking…' : 'Save account'}
+          </button>
+        </footer>
+      </form>
+    </Dialog>
+  )
+}
+export function Postroom({ view = 'overview' }: { view?: View }) {
   const state = useQuery({
     queryKey: ['state'],
     queryFn: () => request<State>('state'),
@@ -550,7 +966,7 @@ export function Postroom({
     if (
       signedOut &&
       !state.isFetching &&
-      ['/', '/rules', '/runs'].includes(pathname)
+      ['/', '/rules', '/runs', '/accounts'].includes(pathname)
     )
       void navigate({
         href:
@@ -571,11 +987,15 @@ function Workspace({
   view,
   state
 }: {
-  view: 'overview' | 'rules' | 'runs'
+  view: View
   state: UseQueryResult<State, Error>
 }) {
   const client = useQueryClient()
   const [editor, setEditor] = useState<Rule | null | undefined>()
+  const [accountEditor, setAccountEditor] = useState<
+    MailAccount | null | undefined
+  >()
+  const [info, setInfo] = useState('')
   const [selected, setSelected] = useState<Run | null>(null)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
@@ -594,16 +1014,28 @@ function Workspace({
   }
   const queue = useMutation({
     mutationFn: (mode: 'dry_run' | 'live') =>
-      request<Run>('runs', 'POST', { mode }),
-    onSuccess: (run) => {
+      request<Run[]>('runs', 'POST', { mode }),
+    onSuccess: (runs) => {
       setMessage('')
-      setSelected(run)
+      if (runs.length === 1) {
+        setInfo('')
+        setSelected(runs[0])
+      } else
+        setInfo(
+          `Queued ${runs.length} runs, one for each mail account with enabled rules.`
+        )
       void client.invalidateQueries({ queryKey: ['state'] })
     },
-    onError: (e) => setMessage(e.message)
+    onError: (e) => {
+      setInfo('')
+      setMessage(e.message)
+    }
   })
   const data = state.data
   const active = data?.rules.filter((r) => r.enabled).length || 0
+  const connected =
+    data?.accounts.filter((a) => a.checkStatus === 'ok').length || 0
+  const canRun = !!active && !!data?.accounts.length
   const filteredRules =
     data?.rules.filter(
       (r) =>
@@ -653,6 +1085,15 @@ function Workspace({
             <SlidersHorizontal size={19} />
             Rules<span className='nav-count'>{data?.rules.length || 0}</span>
           </Link>
+          <Link
+            to='/accounts'
+            aria-label='Mail accounts'
+            className={view === 'accounts' ? 'active' : ''}
+          >
+            <AtSign size={19} />
+            Accounts
+            <span className='nav-count'>{data?.accounts.length || 0}</span>
+          </Link>
           <Link to='/runs' className={view === 'runs' ? 'active' : ''}>
             <FileClock size={19} />
             Run history
@@ -661,21 +1102,19 @@ function Workspace({
         <div className='sidebar-bottom'>
           <div className='mailbox-note'>
             <span
-              className={
-                'connection-dot ' + (data?.mailboxConfigured ? 'connected' : '')
-              }
+              className={'connection-dot ' + (connected ? 'connected' : '')}
             />
             <div>
-              Mailbox worker
+              Mail accounts
               <small>
-                {data?.mailboxConfigured
-                  ? 'Connection configured'
-                  : 'Connection pending'}
+                {data?.accounts.length
+                  ? `${connected} of ${data.accounts.length} connected`
+                  : 'None connected yet'}
               </small>
             </div>
           </div>
           <p>
-            One inbox.
+            Every inbox.
             <br />
             Everything in its place.
           </p>
@@ -690,7 +1129,9 @@ function Workspace({
                 ? 'Overview'
                 : view === 'rules'
                   ? 'Rules'
-                  : 'Run history'}
+                  : view === 'accounts'
+                    ? 'Mail accounts'
+                    : 'Run history'}
             </strong>
           </span>
           <div>
@@ -724,32 +1165,50 @@ function Workspace({
                   ? 'Your inbox, in order.'
                   : view === 'rules'
                     ? 'Rules'
-                    : 'Run history'}
+                    : view === 'accounts'
+                      ? 'Mail accounts'
+                      : 'Run history'}
               </h1>
               <p>
                 {view === 'overview'
                   ? 'A home for your mail rules, and a record of every decision.'
                   : view === 'rules'
                     ? 'Decide what moves. Keep everything else in your inbox.'
-                    : 'See what happened, which rules ran, and what stayed.'}
+                    : view === 'accounts'
+                      ? 'Connect the mailboxes your rules sort. Only you can see them.'
+                      : 'See what happened, which rules ran, and what stayed.'}
               </p>
             </div>
-            {data && (
-              <button
-                className='button primary'
-                onClick={() =>
-                  view === 'rules' ? setEditor(null) : queue.mutate('dry_run')
-                }
-                disabled={view !== 'rules' && (!active || queue.isPending)}
-              >
-                {view === 'rules' ? <Plus size={17} /> : <Search size={17} />}{' '}
-                {view === 'rules' ? 'New rule' : 'Preview inbox'}
-              </button>
-            )}
+            {data &&
+              (view === 'accounts' ? (
+                <button
+                  className='button primary'
+                  onClick={() => setAccountEditor(null)}
+                  disabled={!data.accountsAvailable}
+                >
+                  <Plus size={17} /> Add account
+                </button>
+              ) : (
+                <button
+                  className='button primary'
+                  onClick={() =>
+                    view === 'rules' ? setEditor(null) : queue.mutate('dry_run')
+                  }
+                  disabled={view !== 'rules' && (!canRun || queue.isPending)}
+                >
+                  {view === 'rules' ? <Plus size={17} /> : <Search size={17} />}{' '}
+                  {view === 'rules' ? 'New rule' : 'Preview inbox'}
+                </button>
+              ))}
           </div>
           {message && (
             <div role='alert' className='notice danger'>
               {message}
+            </div>
+          )}
+          {info && (
+            <div role='status' className='notice'>
+              {info}
             </div>
           )}
           {state.isLoading ? (
@@ -897,7 +1356,7 @@ function Workspace({
                         <button
                           className='text-button'
                           disabled={
-                            !active || !data.liveEnabled || queue.isPending
+                            !canRun || !data.liveEnabled || queue.isPending
                           }
                           onClick={() => queue.mutate('live')}
                         >
@@ -961,7 +1420,10 @@ function Workspace({
                             </span>
                             <span className='rule-folder'>
                               <Folder size={15} />
-                              {rule.destination.replace('INBOX/', '')}
+                              <span>
+                                {rule.destination.replace('INBOX/', '')}
+                                <small>{scopeLabel(rule, data.accounts)}</small>
+                              </span>
                             </span>
                             <Badge
                               value={rule.enabled ? 'enabled' : 'paused'}
@@ -991,6 +1453,13 @@ function Workspace({
                       </p>
                     </div>
                   </>
+                )}
+                {view === 'accounts' && (
+                  <AccountList
+                    state={data}
+                    onOpen={(a) => setAccountEditor(a)}
+                    onAdd={() => setAccountEditor(null)}
+                  />
                 )}
                 {view === 'runs' && (
                   <>
@@ -1026,7 +1495,7 @@ function Workspace({
                       <button
                         className='button secondary'
                         disabled={
-                          !active || !data.liveEnabled || queue.isPending
+                          !canRun || !data.liveEnabled || queue.isPending
                         }
                         onClick={() => queue.mutate('live')}
                       >
@@ -1055,6 +1524,7 @@ function Workspace({
       {editor !== undefined && (
         <RuleEditor
           rule={editor}
+          accounts={data?.accounts || []}
           onClose={() => setEditor(undefined)}
           onSaved={() => {
             setEditor(undefined)
@@ -1064,6 +1534,15 @@ function Workspace({
       )}
       {selected && (
         <RunDetails run={selected} onClose={() => setSelected(null)} />
+      )}
+      {accountEditor !== undefined && (
+        <AccountEditor
+          account={accountEditor}
+          onClose={() => setAccountEditor(undefined)}
+          onChanged={() =>
+            void client.invalidateQueries({ queryKey: ['state'] })
+          }
+        />
       )}
     </div>
   )

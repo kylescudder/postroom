@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
+import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as RulesRouteImport } from './routes/rules'
 import { Route as RunsRouteImport } from './routes/runs'
@@ -29,6 +30,11 @@ const IndexRoute = IndexRouteImport.update({
 const AccountRoute = AccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountsRoute = AccountsRouteImport.update({
+  id: '/accounts',
+  path: '/accounts',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProfileRoute = ProfileRouteImport.update({
@@ -80,6 +86,7 @@ const ApiProfileAvatarRoute = ApiProfileAvatarRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/accounts': typeof AccountsRoute
   '/profile': typeof ProfileRoute
   '/rules': typeof RulesRoute
   '/runs': typeof RunsRoute
@@ -93,6 +100,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/accounts': typeof AccountsRoute
   '/profile': typeof ProfileRoute
   '/rules': typeof RulesRoute
   '/runs': typeof RunsRoute
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/accounts': typeof AccountsRoute
   '/profile': typeof ProfileRoute
   '/rules': typeof RulesRoute
   '/runs': typeof RunsRoute
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/account'
+    | '/accounts'
     | '/profile'
     | '/rules'
     | '/runs'
@@ -135,6 +145,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/account'
+    | '/accounts'
     | '/profile'
     | '/rules'
     | '/runs'
@@ -148,6 +159,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/account'
+    | '/accounts'
     | '/profile'
     | '/rules'
     | '/runs'
@@ -162,6 +174,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
+  AccountsRoute: typeof AccountsRoute
   ProfileRoute: typeof ProfileRoute
   RulesRoute: typeof RulesRoute
   RunsRoute: typeof RunsRoute
@@ -186,6 +199,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/account'
       preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accounts': {
+      id: '/accounts'
+      path: '/accounts'
+      fullPath: '/accounts'
+      preLoaderRoute: typeof AccountsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/profile': {
@@ -269,6 +289,7 @@ const ApiProfileRouteWithChildren = ApiProfileRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
+  AccountsRoute: AccountsRoute,
   ProfileRoute: ProfileRoute,
   RulesRoute: RulesRoute,
   RunsRoute: RunsRoute,

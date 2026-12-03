@@ -1,8 +1,14 @@
-import { saveRule, listRules } from '../src/server/store'
+import { saveRule, listRules, findUserByEmail } from '../src/server/store'
 import { ruleInput } from '../src/lib/rules'
 import { sql } from '../src/server/db'
 try {
-  if (!(await listRules()).length) {
+  const email = process.argv[2] || process.env.SEED_USER_EMAIL
+  const user = email ? await findUserByEmail(email) : undefined
+  if (!user)
+    console.log(
+      'Pass the email of a signed-in user to add a fictional example rule; nothing added.'
+    )
+  else if (!(await listRules(user.id)).length) {
     await saveRule(
       ruleInput.parse({
         name: 'Example receipts',
@@ -11,7 +17,7 @@ try {
         destination: 'INBOX/Receipts/Example',
         enabled: false
       }),
-      'fictional example'
+      user.id
     )
     console.log(
       'Added one paused fictional example. Replace it with your own rule before enabling.'

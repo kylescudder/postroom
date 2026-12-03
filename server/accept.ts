@@ -22,6 +22,8 @@ try {
   await sql`select id from rules limit 0`
   await sql`select id from auth_user limit 0`
   await sql`select user_id from user_profile limit 0`
+  await sql`select id, user_id from mail_accounts limit 0`
+  await sql`select user_id, account_id from runs limit 0`
 } finally {
   await sql.end({ timeout: 2 })
 }
