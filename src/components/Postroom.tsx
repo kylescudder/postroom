@@ -16,7 +16,6 @@ import { safeAppPath } from '@/lib/auth/safe-path'
 import {
   ArrowDownLeft,
   ArrowRight,
-  Check,
   ChevronRight,
   Clock3,
   FileClock,
@@ -829,16 +828,11 @@ function Workspace({
                       </div>
                     </div>
                     <section className='inbox-panel'>
-                      <div className='inbox-illustration' aria-hidden='true'>
-                        <span className='paper p1' />
-                        <span className='paper p2' />
-                        <div className='inbox-tray'>
-                          <Inbox size={47} strokeWidth={1.4} />
-                        </div>
-                        <span className='check-mark'>
-                          <Check size={15} />
-                        </span>
-                      </div>
+                      <pre className='inbox-illustration' aria-hidden='true'>
+                        {
+                          '  +----------+\n  |  INBOX   |\n  |  >_      |\n[============]'
+                        }
+                      </pre>
                       <div>
                         <h2>A little structure. A lot less sorting.</h2>
                         <p>
