@@ -1522,7 +1522,7 @@ textarea {
   --card-foreground: var(--ink);
   --popover: var(--panel);
   --popover-foreground: var(--ink);
-  --primary: var(--blue);
+  --primary: #214f9b;
   --primary-foreground: #fff;
   --secondary: var(--tint);
   --secondary-foreground: var(--ink);
@@ -1536,7 +1536,7 @@ textarea {
   --ring: var(--blue);
 }
 
-.auth-shell [data-slot='button'][data-variant='default'] {
+[data-slot='button'][data-variant='default'] {
   color: var(--primary-foreground);
 }
 
@@ -1548,7 +1548,7 @@ textarea {
   --card-foreground: var(--ink);
   --popover: var(--panel);
   --popover-foreground: var(--ink);
-  --primary: var(--blue);
+  --primary: #214f9b;
   --primary-foreground: #fff;
   --secondary: var(--tint);
   --secondary-foreground: var(--ink);
