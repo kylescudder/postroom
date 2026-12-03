@@ -213,3 +213,60 @@ test('unsupported legacy policies are paused and private imports preserve their 
   expect(imported.revision).toBe(2)
   expect((await history(first.id))[1].definition).toEqual(definition())
 })
+
+test('automatic mailbox runs coalesce queued bursts and skip paused rules', async () => {
+  const { queueMailboxRun, listRuns } = await import('../src/server/store')
+  expect(await queueMailboxRun()).toBeUndefined()
+  await saveRule(definition(), 'operator')
+  const queued = await Promise.all([
+    queueMailboxRun(),
+    queueMailboxRun(),
+    queueMailboxRun()
+  ])
+  expect(new Set(queued.map((run) => run?.id)).size).toBe(1)
+  expect((await listRuns()).length).toBe(1)
+  expect(queued[0]?.mode).toBe('dry_run')
+  expect(queued[0]?.trigger).toBe('imap')
+  await drainOne(() => fixture().mailbox)
+  process.env.MAIL_MOVES_ENABLED = 'true'
+  const next = await queueMailboxRun()
+  expect(next?.id).not.toBe(queued[0]?.id)
+  expect(next?.mode).toBe('live')
+})
+
+test('mail arriving during a sweep can queue only one successor', async () => {
+  const { queueMailboxRun, listRuns } = await import('../src/server/store')
+  await saveRule(definition(), 'operator')
+  const first = await queueMailboxRun()
+  let release!: () => void
+  let opened!: () => void
+  const ready = new Promise<void>((resolve) => {
+    opened = resolve
+  })
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const mail = fixture()
+  mail.mailbox.open = async () => {
+    opened()
+    await gate
+  }
+  const running = drainOne(() => mail.mailbox)
+  await ready
+  try {
+    const followup = await queueMailboxRun()
+    expect(followup?.id).not.toBe(first?.id)
+    expect((await queueMailboxRun())?.id).toBe(followup?.id)
+    expect((await listRuns()).map((run) => run.status).sort()).toEqual([
+      'queued',
+      'running'
+    ])
+  } finally {
+    release()
+    await running
+  }
+  await drainOne(() => fixture().mailbox)
+  expect((await listRuns()).every((run) => run.status === 'succeeded')).toBe(
+    true
+  )
+})

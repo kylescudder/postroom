@@ -42,6 +42,30 @@ One service database represents **one mailbox**. Each run snapshots its rules. A
 
 Deployment belongs to Herman. Build and migration instructions, scheduling, secrets and rollback are in [deploy/README.md](deploy/README.md). The repository includes a container and CI checks; deployment automation is set up by the Herman operator. Merging does not automatically deploy until that host integration exists.
 
+## Arrival-triggered rules
+
+Set `MAIL_WATCH_ENABLED=true` on the continuous worker (`bun run worker`) to
+watch INBOX using IMAP IDLE. Arrival notifications queue the existing rule runner;
+no SMTP forwarding or public webhook endpoint is needed. The watcher uses a
+separate read-only IMAPS connection with the same credentials and TLS verification
+as the runner. Servers without IDLE use ImapFlow's polling fallback.
+
+Arrivals are grouped over three seconds and queued on the next worker poll
+(normally within another two seconds). Runs remain serial; a busy worker processes
+the request after its current run. Notifications coalesce into one queued automatic
+run, with at most one queued successor while an automatic run is active. Removing
+mail does not trigger a run. Each run evaluates the enabled-rule snapshot against
+INBOX using the normal candidate limits, rather than only the triggering email.
+
+The listener reconnects with backoff (one second up to one minute), queues a
+catch-up after startup/reconnection, and requests another sweep every 15 minutes.
+Temporary queue failures retry after 30 seconds. Paused rules do not create
+automatic runs. Automatic runs appear in run
+history with trigger `imap` and use previews unless `MAIL_MOVES_ENABLED=true`;
+the runner's live-move checks still apply. `--once` and `--schedule` do not start
+the listener. Listening defaults off; enabling it on Herman requires updating the
+worker's runtime environment and restarting that worker.
+
 ## Runtime configuration
 
 | Variable                 | Required   | Purpose                                                              |
@@ -56,6 +80,7 @@ Deployment belongs to Herman. Build and migration instructions, scheduling, secr
 | `AUTH_ALLOWED_EMAILS`    | yes        | Comma-separated permitted verified email addresses; empty denies all |
 | `HOST`                   | optional   | Listen address, defaults to loopback; container uses `0.0.0.0`       |
 | `PORT`                   | optional   | Web port, defaults to `3016`                                         |
+| `MAIL_WATCH_ENABLED`     | optional   | Arrival-triggered runs in the continuous worker; defaults off        |
 | `MAIL_MOVES_ENABLED`     | optional   | Only literal `true` permits live requests; defaults off              |
 | `IMAP_HOST`              | worker     | IMAPS server; certificate verification is mandatory                  |
 | `IMAP_PORT`              | optional   | IMAPS port, defaults to `993`                                        |
