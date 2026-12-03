@@ -19,7 +19,8 @@
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "prepare": "husky",
-    "db:import": "bun server/import-rules.ts"
+    "db:import": "bun server/import-rules.ts",
+    "db:assign-rules": "bun server/assign-rules.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",

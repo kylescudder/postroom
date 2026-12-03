@@ -6,18 +6,54 @@ import {
   boolean,
   timestamp,
   jsonb,
-  uniqueIndex
+  uniqueIndex,
+  index
 } from 'drizzle-orm/pg-core'
 import type { RuleDefinition, Rule, Decision } from '../lib/rules'
+import { authUser } from './auth-schema'
 const time = (name: string) =>
   timestamp(name, { withTimezone: true, mode: 'string' })
-export const rules = pgTable('rules', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  revision: integer('revision').notNull().default(1),
-  definition: jsonb('definition').$type<RuleDefinition>().notNull(),
-  retired: boolean('retired').notNull().default(false),
-  updatedAt: time('updated_at').defaultNow().notNull()
-})
+// Each signed-in user owns their mail accounts, rules and runs. Passwords are
+// sealed (see mail-secret.ts) and never leave the server.
+export const mailAccounts = pgTable(
+  'mail_accounts',
+  {
+    id: uuid('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => authUser.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    host: text('host').notNull(),
+    port: integer('port').notNull().default(993),
+    username: text('username').notNull(),
+    secret: text('secret').notNull(),
+    revision: integer('revision').notNull().default(1),
+    checkStatus: text('check_status')
+      .$type<'unchecked' | 'ok' | 'failed'>()
+      .notNull()
+      .default('unchecked'),
+    checkMessage: text('check_message'),
+    checkedAt: time('checked_at'),
+    listenerStatus: text('listener_status').$type<'listening' | 'retrying'>(),
+    listenerAt: time('listener_at'),
+    createdAt: time('created_at').defaultNow().notNull(),
+    updatedAt: time('updated_at').defaultNow().notNull()
+  },
+  (t) => [index('mail_accounts_user').on(t.userId)]
+)
+export const rules = pgTable(
+  'rules',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    // Null only for rules created before user scoping; assign with server/assign-rules.ts.
+    userId: text('user_id').references(() => authUser.id),
+    revision: integer('revision').notNull().default(1),
+    definition: jsonb('definition').$type<RuleDefinition>().notNull(),
+    retired: boolean('retired').notNull().default(false),
+    updatedAt: time('updated_at').defaultNow().notNull()
+  },
+  (t) => [index('rules_user').on(t.userId)]
+)
 export const revisions = pgTable(
   'rule_revisions',
   {
@@ -32,20 +68,35 @@ export const revisions = pgTable(
   },
   (t) => [uniqueIndex('rule_revision_unique').on(t.ruleId, t.revision)]
 )
-export const runs = pgTable('runs', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  mode: text('mode').$type<'dry_run' | 'live'>().notNull(),
-  trigger: text('trigger').notNull(),
-  status: text('status').notNull().default('queued'),
-  snapshot: jsonb('snapshot').$type<Rule[]>().notNull().default([]),
-  sourceRevision: text('source_revision').notNull().default('development'),
-  createdAt: time('created_at').defaultNow().notNull(),
-  startedAt: time('started_at'),
-  finishedAt: time('finished_at'),
-  heartbeat: time('heartbeat'),
-  error: text('error'),
-  counts: jsonb('counts').$type<Record<string, number>>().notNull().default({})
-})
+export const runs = pgTable(
+  'runs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: text('user_id').references(() => authUser.id),
+    accountId: uuid('account_id').references(() => mailAccounts.id, {
+      onDelete: 'set null'
+    }),
+    accountName: text('account_name'),
+    mode: text('mode').$type<'dry_run' | 'live'>().notNull(),
+    trigger: text('trigger').notNull(),
+    status: text('status').notNull().default('queued'),
+    snapshot: jsonb('snapshot').$type<Rule[]>().notNull().default([]),
+    sourceRevision: text('source_revision').notNull().default('development'),
+    createdAt: time('created_at').defaultNow().notNull(),
+    startedAt: time('started_at'),
+    finishedAt: time('finished_at'),
+    heartbeat: time('heartbeat'),
+    error: text('error'),
+    counts: jsonb('counts')
+      .$type<Record<string, number>>()
+      .notNull()
+      .default({})
+  },
+  (t) => [
+    index('runs_user_created').on(t.userId, t.createdAt),
+    index('runs_account_status').on(t.accountId, t.status)
+  ]
+)
 export const messages = pgTable(
   'run_messages',
   {

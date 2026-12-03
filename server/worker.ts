@@ -1,7 +1,13 @@
 import { writeFile, rename, unlink } from 'node:fs/promises'
 import { drainOne } from '../src/server/runner'
-import { createInboxWatch } from '../src/server/inbox-watch'
-import { queueMailboxRun, queueRun } from '../src/server/store'
+import { createAccountWatchers } from '../src/server/account-watch'
+import {
+  listWatchedAccounts,
+  loadMailboxConfig,
+  queueMailboxRun,
+  queueScheduledRuns,
+  setListenerStatus
+} from '../src/server/store'
 import { sql } from '../src/server/db'
 async function heartbeat() {
   await writeFile(
@@ -24,13 +30,17 @@ const watch =
   process.env.MAIL_WATCH_ENABLED === 'true' &&
   !process.argv.includes('--once') &&
   !process.argv.includes('--schedule')
-    ? createInboxWatch({ enqueue: queueMailboxRun })
+    ? createAccountWatchers({
+        list: listWatchedAccounts,
+        load: (id) => loadMailboxConfig(id),
+        enqueue: (id) => queueMailboxRun(id),
+        report: setListenerStatus
+      })
     : undefined
 try {
   if (process.argv.includes('--schedule'))
-    await queueRun(
-      process.argv.includes('--live') ? 'live' : 'dry_run',
-      'schedule'
+    await queueScheduledRuns(
+      process.argv.includes('--live') ? 'live' : 'dry_run'
     )
   if (process.argv.includes('--once') || process.argv.includes('--schedule')) {
     while (await drainOne()) {

@@ -15,6 +15,13 @@
       "when": 1796285111497,
       "tag": "0001_lonely_crusher_hogan",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796316587204,
+      "tag": "0002_user_mail_accounts",
+      "breakpoints": true
     }
   ]
 }

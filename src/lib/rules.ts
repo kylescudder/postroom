@@ -22,9 +22,19 @@ export const ruleInput = z
       .max(30)
       .default([]),
     replyDomain: z.string().trim().max(200).default(''),
+    // Rules never apply to a mail account implicitly: choose all or specific accounts.
+    accountScope: z.enum(['all', 'selected']).default('selected'),
+    accountIds: z.array(z.uuid()).max(50).default([]),
     enabled: z.boolean().default(false)
   })
   .superRefine((v, ctx) => {
+    if (new Set(v.accountIds).size !== v.accountIds.length)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['accountIds'],
+        message: 'Choose each mail account once'
+      })
+
     if (v.kind === 'conditions' && !v.match)
       ctx.addIssue({
         code: 'custom',
@@ -60,6 +70,19 @@ export const ruleInput = z
       })
   })
 export type RuleDefinition = z.infer<typeof ruleInput>
+// Saving an enabled rule requires an explicit account choice. Kept out of
+// ruleInput so stored definitions and run snapshots still evaluate unchanged.
+export const accountChoiceMissing = (
+  rule: Pick<RuleDefinition, 'enabled' | 'accountScope' | 'accountIds'>
+) => rule.enabled && rule.accountScope === 'selected' && !rule.accountIds.length
+export const accountChoiceMessage =
+  'Choose which mail accounts this rule applies to'
+export const appliesTo = (
+  rule: Pick<RuleDefinition, 'accountScope' | 'accountIds'>,
+  accountId: string
+) =>
+  (rule.accountScope ?? 'selected') === 'all' ||
+  (rule.accountIds ?? []).includes(accountId)
 export type Rule = RuleDefinition & {
   id: string
   revision: number

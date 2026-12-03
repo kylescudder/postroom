@@ -1,3 +1,5 @@
+import { lookup } from 'node:dns/promises'
+import { isIPv4 } from 'node:net'
 import { ImapFlow } from 'imapflow'
 import PostalMime, { addressParser } from 'postal-mime'
 import { mailPlan } from './mail-plan'
@@ -13,16 +15,115 @@ export interface Mailbox {
   ): Promise<{ destinationUid?: string; destinationUidValidity?: string }>
   close(): Promise<void>
 }
-export function createImapClient(watch = false) {
-  const required = ['IMAP_HOST', 'IMAP_USER', 'IMAP_PASSWORD'] as const
-  for (const name of required)
-    if (!process.env[name])
-      throw new Error('Mailbox configuration is incomplete')
-  return new ImapFlow({
-    host: process.env.IMAP_HOST!,
-    port: Number(process.env.IMAP_PORT || 993),
+export type MailboxConfig = {
+  host: string
+  port: number
+  username: string
+  password: string
+}
+
+function parseV4(address: string) {
+  const parts = address.split('.')
+  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p)))
+    return undefined
+  const octets = parts.map(Number)
+  return octets.every((o) => o <= 255) ? octets : undefined
+}
+function publicV4([a, b, c]: number[]) {
+  return !(
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113)
+  )
+}
+function hextets(address: string) {
+  let value = address.toLowerCase().split('%')[0]
+  const tail = value.match(/(\d+\.\d+\.\d+\.\d+)$/)
+  if (tail) {
+    const v4 = parseV4(tail[1])
+    if (!v4) return undefined
+    value =
+      value.slice(0, -tail[1].length) +
+      ((v4[0] << 8) | v4[1]).toString(16) +
+      ':' +
+      ((v4[2] << 8) | v4[3]).toString(16)
+  }
+  const halves = value.split('::')
+  if (halves.length > 2) return undefined
+  const head = halves[0] ? halves[0].split(':') : []
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  const fill = 8 - head.length - rest.length
+  if (fill < 0 || (halves.length === 1 && fill !== 0)) return undefined
+  const all = [...head, ...Array(fill).fill('0'), ...rest]
+  if (all.some((h) => !/^[0-9a-f]{1,4}$/.test(h))) return undefined
+  return all.map((h) => parseInt(h, 16))
+}
+// Mail servers must be public internet hosts: never Herman, its containers or the LAN.
+export function isPublicAddress(address: string) {
+  const v4 = parseV4(address)
+  if (v4) return publicV4(v4)
+  const h = hextets(address)
+  if (!h) return false
+  const embedded = [h[6] >> 8, h[6] & 255, h[7] >> 8, h[7] & 255]
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff)
+    return publicV4(embedded)
+  if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => !x))
+    return publicV4(embedded)
+  return !(
+    h.slice(0, 7).every((x) => x === 0) ||
+    (h[0] & 0xfe00) === 0xfc00 ||
+    (h[0] & 0xffc0) === 0xfe80 ||
+    (h[0] & 0xffc0) === 0xfec0 ||
+    (h[0] & 0xff00) === 0xff00 ||
+    (h[0] === 0x2001 && h[1] === 0xdb8)
+  )
+}
+
+export class MailboxError extends Error {
+  constructor(
+    readonly reason: 'private_host' | 'dns' | 'move' | 'incomplete',
+    message = reason
+  ) {
+    super(message)
+  }
+}
+export async function resolveMailHost(
+  host: string,
+  allowPrivate = process.env.IMAP_ALLOW_PRIVATE_HOSTS === 'true'
+) {
+  let found: { address: string }[]
+  try {
+    found = await lookup(host, { all: true, verbatim: true })
+  } catch {
+    throw new MailboxError('dns')
+  }
+  if (!found.length) throw new MailboxError('dns')
+  // Every answer must be public, so a mixed DNS response cannot reach the LAN.
+  if (!allowPrivate && found.some((a) => !isPublicAddress(a.address)))
+    throw new MailboxError('private_host')
+  return (found.find((a) => isIPv4(a.address)) || found[0]).address
+}
+
+export function createImapClient(config: MailboxConfig, watch = false) {
+  if (!config.host || !config.username || !config.password)
+    throw new MailboxError('incomplete')
+  const client = new ImapFlow({
+    host: config.host,
+    // The certificate is always verified against the name the user entered,
+    // even though the socket connects to the address checked below.
+    servername: config.host,
+    port: config.port || 993,
     secure: true,
-    auth: { user: process.env.IMAP_USER!, pass: process.env.IMAP_PASSWORD! },
+    auth: { user: config.username, pass: config.password },
     logger: false,
     disableAutoIdle: !watch,
     ...(watch ? { maxIdleTime: 300_000, autoIdleDelay: 1000 } : {}),
@@ -33,17 +134,63 @@ export function createImapClient(watch = false) {
       ...(process.env.IMAP_CA_CERT ? { ca: process.env.IMAP_CA_CERT } : {})
     }
   })
+  const connect = client.connect.bind(client)
+  client.connect = async () => {
+    ;(client as unknown as { host: string }).host = await resolveMailHost(
+      config.host
+    )
+    return connect()
+  }
+  return client
 }
-export function createMailbox(): Mailbox {
-  const client = createImapClient()
+
+// Static, credential-free explanations for the account page. Provider error
+// text is never shown or stored because it can echo the login.
+export function describeMailboxError(error: unknown) {
+  const e = error as {
+    reason?: string
+    authenticationFailed?: boolean
+    code?: string
+    message?: string
+  }
+  if (e?.reason === 'private_host')
+    return "This server resolves to a private or local network address. Use your provider's public IMAP server."
+  if (e?.reason === 'dns') return 'The server name could not be found.'
+  if (e?.reason === 'move')
+    return 'This mailbox does not support IMAP MOVE, which Postroom needs to sort mail safely.'
+  if (e?.reason === 'incomplete')
+    return 'Enter the server, username and password.'
+  if (e?.authenticationFailed)
+    return 'The server rejected the username or password. Some providers need an app password.'
+  const code = String(e?.code || '')
+  if (/CERT|TLS|SSL|ALTNAME/i.test(code))
+    return "The server's security certificate could not be verified."
+  if (/TIMEDOUT|TIMEOUT/i.test(code))
+    return 'The server did not respond in time. Check the server name and port.'
+  return 'Could not connect to the mail server. Check the server name and port.'
+}
+
+// Read-only connection check used when an account is saved or tested.
+export async function checkMailbox(config: MailboxConfig) {
+  const client = createImapClient(config)
+  client.on('error', () => {})
+  try {
+    await client.connect()
+    if (!client.capabilities.has('MOVE')) throw new MailboxError('move')
+    await client.mailboxOpen('INBOX', { readOnly: true })
+  } finally {
+    await client.logout().catch(() => client.close())
+  }
+}
+export function createMailbox(config: MailboxConfig): Mailbox {
+  const client = createImapClient(config)
   client.on('error', () => {})
   const validity = () =>
     client.mailbox ? client.mailbox.uidValidity.toString() : ''
   return {
     async open(destinations, live) {
       await client.connect()
-      if (!client.capabilities.has('MOVE'))
-        throw new Error('Mailbox requires MOVE support')
+      if (!client.capabilities.has('MOVE')) throw new MailboxError('move')
       const folders = new Set((await client.list()).map((f) => f.path))
       if (destinations.some((d) => !folders.has(d)))
         throw new Error('A destination folder is missing')

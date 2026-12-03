@@ -9,8 +9,48 @@ import {
   getRun,
   queueRun,
   history,
+  listAccounts,
+  saveAccount,
+  deleteAccount,
+  loadMailboxConfig,
+  recordAccountCheck,
   PublicError
 } from './store'
+import { mailboxKey } from './mail-secret'
+import { checkMailbox, describeMailboxError } from './mailbox'
+
+// Connection tests reach external servers, so each user gets a small budget.
+const checks = new Map<string, number[]>()
+function allowCheck(userId: string, now = Date.now()) {
+  const recent = (checks.get(userId) || []).filter((t) => now - t < 60_000)
+  if (recent.length >= 6) return false
+  recent.push(now)
+  checks.set(userId, recent)
+  return true
+}
+async function testAccount(userId: string, id: string) {
+  if (!allowCheck(userId))
+    throw new PublicError(
+      'Too many connection tests. Wait a minute and try again.',
+      429
+    )
+  const account = await loadMailboxConfig(id, userId).catch(() => {
+    throw new PublicError(
+      'This account could not be unlocked. Re-enter its password.',
+      409
+    )
+  })
+  if (!account) throw new PublicError('Mail account not found', 404)
+  try {
+    await checkMailbox(account.config)
+    return recordAccountCheck(userId, id, account.revision, { ok: true })
+  } catch (error) {
+    return recordAccountCheck(userId, id, account.revision, {
+      ok: false,
+      message: describeMailboxError(error)
+    })
+  }
+}
 export async function api(request: Request) {
   const headers = {
     'Cache-Control': 'no-store',
@@ -41,21 +81,63 @@ export async function api(request: Request) {
     const path = new URL(request.url).pathname
       .replace(/^\/api\//, '')
       .split('/')
+    const userId = session.user.id
     let result: unknown
     if (path[0] === 'state' && request.method === 'GET')
       result = {
-        rules: await listRules(),
-        runs: await listRuns(),
+        rules: await listRules(userId),
+        runs: await listRuns(userId),
+        accounts: await listAccounts(userId),
         liveEnabled: process.env.MAIL_MOVES_ENABLED === 'true',
-        mailboxConfigured: !!process.env.IMAP_HOST
+        accountsAvailable: (() => {
+          try {
+            return !!mailboxKey()
+          } catch {
+            return false
+          }
+        })()
       }
+    else if (path[0] === 'accounts' && !path[1] && request.method === 'POST') {
+      const created = await saveAccount(await request.json(), userId)
+      result = await testAccount(userId, created.id).catch(() => created)
+    } else if (
+      path[0] === 'accounts' &&
+      path[1] &&
+      !path[2] &&
+      request.method === 'PATCH'
+    ) {
+      const body = await request.json()
+      const saved = await saveAccount(
+        body,
+        userId,
+        z.uuid().parse(path[1]),
+        z.number().int().positive().parse(body.revision)
+      )
+      result =
+        saved.checkStatus === 'unchecked'
+          ? await testAccount(userId, saved.id).catch(() => saved)
+          : saved
+    } else if (
+      path[0] === 'accounts' &&
+      path[1] &&
+      !path[2] &&
+      request.method === 'DELETE'
+    )
+      result = await deleteAccount(userId, z.uuid().parse(path[1]))
+    else if (
+      path[0] === 'accounts' &&
+      path[1] &&
+      path[2] === 'test' &&
+      request.method === 'POST'
+    )
+      result = await testAccount(userId, z.uuid().parse(path[1]))
     else if (
       path[0] === 'rules' &&
       path[1] &&
       path[2] === 'revisions' &&
       request.method === 'GET'
     )
-      result = await history(z.uuid().parse(path[1]))
+      result = await history(userId, z.uuid().parse(path[1]))
     else if (
       path[0] === 'rules' &&
       ['POST', 'PATCH'].includes(request.method)
@@ -63,17 +145,20 @@ export async function api(request: Request) {
       const body = await request.json()
       result = await saveRule(
         body,
-        session.user.id,
+        userId,
         path[1] ? z.uuid().parse(path[1]) : undefined,
         path[1] ? z.number().int().positive().parse(body.revision) : undefined
       )
     } else if (path[0] === 'runs' && path[1] && request.method === 'GET')
-      result = await getRun(z.uuid().parse(path[1]))
+      result = await getRun(userId, z.uuid().parse(path[1]))
     else if (path[0] === 'runs' && request.method === 'POST') {
-      const { mode } = z
-        .object({ mode: z.enum(['dry_run', 'live']) })
+      const { mode, accountId } = z
+        .object({
+          mode: z.enum(['dry_run', 'live']),
+          accountId: z.uuid().optional()
+        })
         .parse(await request.json())
-      result = await queueRun(mode, session.user.id)
+      result = await queueRun(userId, mode, 'manual', accountId)
     } else
       return Response.json({ error: 'Not found' }, { status: 404, headers })
     return Response.json(result, { headers })

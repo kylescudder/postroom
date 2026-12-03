@@ -1,13 +1,14 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { db, sql } from './db'
 import { runs, messages, attempts } from './schema'
-import { ruleInput } from '../lib/rules'
+import { appliesTo, ruleInput } from '../lib/rules'
 import { evaluate } from './evaluator'
-import { createMailbox, type Mailbox } from './mailbox'
+import { createMailbox, type Mailbox, type MailboxConfig } from './mailbox'
+import { hasUnresolvedMoves, loadMailboxConfig } from './store'
 const now = () => new Date().toISOString()
 class RunError extends Error {}
 export async function drainOne(
-  factory: () => Mailbox = createMailbox,
+  factory: (config: MailboxConfig) => Mailbox = createMailbox,
   progress: () => Promise<void> = async () => {}
 ) {
   const lock = await sql.reserve()
@@ -55,24 +56,35 @@ export async function drainOne(
       .update(runs)
       .set({ status: 'running', startedAt: now(), heartbeat: now() })
       .where(eq(runs.id, run.id))
-    const unresolved = await db
-      .select()
-      .from(attempts)
-      .where(inArray(attempts.status, ['pending', 'uncertain']))
-      .limit(1)
-    if (run.mode === 'live' && unresolved.length)
+    if (!run.accountId || !run.userId)
+      throw new RunError(
+        'This run has no mail account. Start a new run from the site.'
+      )
+    const account = await loadMailboxConfig(run.accountId, run.userId).catch(
+      () => {
+        throw new RunError(
+          'The mail account could not be unlocked. Re-enter its password on the Mail accounts page.'
+        )
+      }
+    )
+    if (!account)
+      throw new RunError('The mail account for this run was removed.')
+    if (run.mode === 'live' && (await hasUnresolvedMoves(run.accountId)))
       throw new RunError(
         'Unresolved move attempts block live execution. Review the earlier interrupted or partial run before retrying.'
       )
     if (run.mode === 'live' && process.env.MAIL_MOVES_ENABLED !== 'true')
       throw new RunError('Live moves are disabled by the operator.')
-    const enabled = run.snapshot.filter((r) => r.enabled)
+    const accountId = run.accountId
+    const enabled = run.snapshot.filter(
+      (r) => r.enabled && appliesTo(r, accountId)
+    )
     if (enabled.some((rule) => !ruleInput.safeParse(rule).success))
       throw new RunError(
         'Run snapshot contains an unsupported rule. Import a validated definition before retrying.'
       )
     if (!enabled.length) throw new RunError('This run has no enabled rules.')
-    mailbox = factory()
+    mailbox = factory(account.config)
     await mailbox.open(
       [...new Set(enabled.map((r) => r.destination))],
       run.mode === 'live'

@@ -1672,3 +1672,67 @@ textarea {
     font-size: 25px;
   }
 }
+.button.danger {
+  background: var(--error);
+  color: white;
+}
+.button.danger:hover {
+  background: color-mix(in srgb, var(--error), var(--ink) 18%);
+}
+.inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.dialog-footer .footer-start {
+  margin-right: auto;
+  align-self: center;
+}
+.dialog-footer .footer-start:hover {
+  color: var(--error);
+}
+.server-grid {
+  grid-template-columns: 1fr 90px;
+}
+.rule-folder small {
+  display: block;
+  font-size: 10px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.account-scope {
+  border: 0;
+  padding: 0;
+  margin: 5px 0 18px;
+  min-width: 0;
+}
+.account-scope legend {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 0 12px;
+}
+.dialog .account-scope .check-row {
+  margin-bottom: 12px;
+  font-weight: 400;
+}
+.account-scope .check-row input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--blue);
+}
+.account-choices {
+  margin: 4px 0 0 26px;
+}
+.account-scope p {
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .dialog-footer {
+    flex-wrap: wrap;
+  }
+}

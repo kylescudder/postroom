@@ -3,7 +3,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { evaluate } from '../src/server/evaluator'
-import { createMailbox } from '../src/server/mailbox'
+import {
+  checkMailbox,
+  createImapClient,
+  createMailbox,
+  type MailboxConfig
+} from '../src/server/mailbox'
 import { createInboxWatch } from '../src/server/inbox-watch'
 import { ruleInput, type Rule } from '../src/lib/rules'
 test('TLS IMAP reads safely, uses UID MOVE and watches arrivals through read-only IDLE', async () => {
@@ -110,12 +115,16 @@ test('TLS IMAP reads safely, uses UID MOVE and watches arrivals through read-onl
   let mailbox: ReturnType<typeof createMailbox> | undefined
   let watch: ReturnType<typeof createInboxWatch> | undefined
   try {
-    process.env.IMAP_HOST = 'localhost'
-    process.env.IMAP_PORT = String(server.port)
-    process.env.IMAP_USER = 'fixture'
-    process.env.IMAP_PASSWORD = 'fixture'
+    process.env.IMAP_ALLOW_PRIVATE_HOSTS = 'true'
     process.env.IMAP_CA_CERT = await readFile(cert, 'utf8')
-    mailbox = createMailbox()
+    const config: MailboxConfig = {
+      host: 'localhost',
+      port: server.port,
+      username: 'fixture',
+      password: 'fixture'
+    }
+    await checkMailbox(config)
+    mailbox = createMailbox(config)
     await mailbox.open(['INBOX/Receipts'], true)
     const rule: Rule = {
       ...ruleInput.parse({
@@ -172,6 +181,7 @@ test('TLS IMAP reads safely, uses UID MOVE and watches arrivals through read-onl
     let time = 0
     const requests: number[] = []
     watch = createInboxWatch({
+      createClient: () => createImapClient(config, true),
       now: () => time,
       enqueue: async () => {
         requests.push(time)
@@ -202,13 +212,7 @@ test('TLS IMAP reads safely, uses UID MOVE and watches arrivals through read-onl
     await watch?.stop()
     await mailbox?.close()
     server.stop(true)
-    for (const k of [
-      'IMAP_HOST',
-      'IMAP_PORT',
-      'IMAP_USER',
-      'IMAP_PASSWORD',
-      'IMAP_CA_CERT'
-    ]) {
+    for (const k of ['IMAP_ALLOW_PRIVATE_HOSTS', 'IMAP_CA_CERT']) {
       if (saved[k] === undefined) delete process.env[k]
       else process.env[k] = saved[k]
     }

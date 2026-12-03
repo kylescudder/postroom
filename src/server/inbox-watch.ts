@@ -1,5 +1,3 @@
-import { createImapClient } from './mailbox'
-
 interface WatchClient {
   connect(): Promise<unknown>
   mailboxOpen(path: string, options: { readOnly: boolean }): Promise<unknown>
@@ -15,12 +13,12 @@ interface WatchClient {
 // never blocks queue progress or the worker heartbeat. Notifications never move mail.
 export function createInboxWatch({
   enqueue,
-  createClient = () => createImapClient(true),
+  createClient,
   now = Date.now,
   warn = (message: string) => console.warn(message)
 }: {
   enqueue: () => Promise<unknown>
-  createClient?: () => WatchClient
+  createClient: () => WatchClient
   now?: () => number
   warn?: (message: string) => void
 }) {
@@ -32,6 +30,7 @@ export function createInboxWatch({
   let dueAt = Infinity
   let catchupAt = now() + 900_000
   let queueRetryAt = 0
+  let open = false
 
   function connect() {
     try {
@@ -40,6 +39,7 @@ export function createInboxWatch({
       const disconnected = () => {
         if (client !== next) return
         client = undefined
+        open = false
         next.close()
         reconnectAt = now() + backoff
         backoff = Math.min(backoff * 2, 60_000)
@@ -59,6 +59,7 @@ export function createInboxWatch({
           if (stopped || client !== next) return
           await next.mailboxOpen('INBOX', { readOnly: true })
           if (stopped || client !== next) return
+          open = true
           backoff = 1000
           // Cover mail received before startup or while the connection was down.
           dueAt = now()
@@ -76,6 +77,8 @@ export function createInboxWatch({
   }
 
   return {
+    /** True while INBOX is open and receiving notifications. */
+    connected: () => open && !!client,
     async poll() {
       if (stopped) return
       if (!client && !connecting && now() >= reconnectAt) connect()
@@ -93,6 +96,7 @@ export function createInboxWatch({
     },
     async stop() {
       stopped = true
+      open = false
       client?.close()
       await connecting
     }
