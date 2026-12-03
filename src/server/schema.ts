@@ -77,3 +77,6 @@ export const attempts = pgTable('move_attempts', {
     destinationUidValidity?: string
   }>()
 })
+
+export * from './auth-schema'
+export * from './profile-schema'

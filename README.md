@@ -4,7 +4,7 @@ A private workspace for email rules, inbox previews and a durable record of ever
 
 ## Development
 
-Use **Bun 1.4.4**. Run `bun install --frozen-lockfile`, copy `.env.example` to `.env`, and configure a Clerk instance and allowed user IDs. Provision a local Postgres database:
+Use **Bun 1.4.4**. Run `bun install --frozen-lockfile`, copy `.env.example` to `.env`, and configure a Better Auth instance and allowed user IDs. Provision a local Postgres database:
 
 ```sh
 docker run -d --name postroom-db -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postroom -p 5432:5432 postgres:18-alpine
@@ -15,7 +15,7 @@ bun run dev
 
 Open http://localhost:3016. An optional fictional example starts paused; no personal rules are shipped. Create your own rule and enable it before requesting a preview. The UI uses the real database; it never manufactures run results. Start `bun run worker` separately to process queued requests. Both processes must use the same database and environment.
 
-For an isolated preview with synthetic mail and a disposable database, use `bun e2e/run.ts --preview`. It creates a loopback-only fixture server, prints its URL and validates fixture identity with Clerk's verifier. It does not connect to your mailbox. Stop it with Ctrl-C.
+For an isolated preview with synthetic mail and a disposable database, use `bun e2e/run.ts --preview`. It creates a loopback-only fixture server, prints its URL and validates fixture identity with Better Auth's verifier. It does not connect to your mailbox. Stop it with Ctrl-C.
 
 ## Checks
 
@@ -30,7 +30,7 @@ bun run build
 bun run test:e2e
 ```
 
-Tests provision disposable Postgres clusters using `initdb` and `pg_ctl` (Homebrew PostgreSQL on macOS). Adapter tests require `openssl`; browser tests need `bun x playwright install chromium`. The browser suite builds the production application, uses an ephemeral signing key with Clerk's actual verifier and injects tokens through the supported Authorization header. Only the external Clerk issuer and mailbox are fixtures. Hosted sign-in, account management, real mail-provider behavior and production deployment need separate verification.
+Tests provision disposable Postgres clusters using `initdb` and `pg_ctl` (Homebrew PostgreSQL on macOS). Adapter tests require `openssl`; browser tests need `bun x playwright install chromium`. The browser suite builds the production application, uses an ephemeral signing key with Better Auth's actual verifier and injects tokens through the supported Authorization header. Only the external Better Auth issuer and mailbox are fixtures. Hosted sign-in, account management, real mail-provider behavior and production deployment need separate verification.
 
 ## Database
 
@@ -44,24 +44,26 @@ Deployment belongs to Herman. Build and migration instructions, scheduling, secr
 
 ## Runtime configuration
 
-| Variable                     | Required   | Purpose                                                        |
-| ---------------------------- | ---------- | -------------------------------------------------------------- |
-| `DATABASE_URL`               | yes        | Dedicated Postgres service database                            |
-| `APP_ORIGIN`                 | yes        | Exact external origin; https in production                     |
-| `VITE_CLERK_PUBLISHABLE_KEY` | yes        | Public Clerk key, build-time and runtime                       |
-| `CLERK_SECRET_KEY`           | yes        | Server-only Clerk instance secret                              |
-| `CLERK_JWT_KEY`              | optional   | Public PEM key for offline verification; rotate with Clerk     |
-| `CLERK_ALLOWED_USER_IDS`     | yes        | Comma-separated permitted Clerk user IDs; empty denies all     |
-| `HOST`                       | optional   | Listen address, defaults to loopback; container uses `0.0.0.0` |
-| `PORT`                       | optional   | Web port, defaults to `3016`                                   |
-| `MAIL_MOVES_ENABLED`         | optional   | Only literal `true` permits live requests; defaults off        |
-| `IMAP_HOST`                  | worker     | IMAPS server; certificate verification is mandatory            |
-| `IMAP_PORT`                  | optional   | IMAPS port, defaults to `993`                                  |
-| `IMAP_USER`                  | worker     | Mailbox login                                                  |
-| `IMAP_PASSWORD`              | worker     | Mailbox password from host-managed secrets                     |
-| `IMAP_CA_CERT`               | optional   | PEM CA for a private IMAP server; never disables verification  |
-| `MAX_CANDIDATES`             | optional   | Per-pass processing limit, defaults to `2000`                  |
-| `SOURCE_REVISION`            | production | Immutable source/image identifier saved with runs              |
+| Variable                 | Required   | Purpose                                                              |
+| ------------------------ | ---------- | -------------------------------------------------------------------- |
+| `DATABASE_URL`           | yes        | Dedicated Postgres service database                                  |
+| `APP_ORIGIN`             | yes        | Exact external origin; https in production                           |
+| `BETTER_AUTH_URL`        | yes        | Must equal APP_ORIGIN; HTTPS in production                           |
+| `BETTER_AUTH_SECRET`     | yes        | Stable random secret, at least 32 characters; runtime only           |
+| `BREVO_API_KEY`          | yes        | Transactional email API key; runtime only                            |
+| `AUTH_EMAIL_FROM`        | yes        | App sender on an authenticated domain                                |
+| `AUTH_EMAIL_DAILY_LIMIT` | 40         | Per-app daily email budget                                           |
+| `AUTH_ALLOWED_EMAILS`    | yes        | Comma-separated permitted verified email addresses; empty denies all |
+| `HOST`                   | optional   | Listen address, defaults to loopback; container uses `0.0.0.0`       |
+| `PORT`                   | optional   | Web port, defaults to `3016`                                         |
+| `MAIL_MOVES_ENABLED`     | optional   | Only literal `true` permits live requests; defaults off              |
+| `IMAP_HOST`              | worker     | IMAPS server; certificate verification is mandatory                  |
+| `IMAP_PORT`              | optional   | IMAPS port, defaults to `993`                                        |
+| `IMAP_USER`              | worker     | Mailbox login                                                        |
+| `IMAP_PASSWORD`          | worker     | Mailbox password from host-managed secrets                           |
+| `IMAP_CA_CERT`           | optional   | PEM CA for a private IMAP server; never disables verification        |
+| `MAX_CANDIDATES`         | optional   | Per-pass processing limit, defaults to `2000`                        |
+| `SOURCE_REVISION`        | production | Immutable source/image identifier saved with runs                    |
 
 Never commit `.env`. Email bodies, snippets, credentials and raw protocol logs are not saved. Subjects and message dates are private operational data; restrict database/report access and backups.
 

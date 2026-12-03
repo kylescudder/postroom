@@ -4,10 +4,10 @@ The web app and worker run on Herman against a dedicated Postgres database. Depl
 
 ## Build and processes
 
-Use the committed Bun version and lockfile. Build the production image with the public key:
+Use the committed Bun version and lockfile. Build the production image without authentication secrets:
 
 ```sh
-docker build --build-arg VITE_CLERK_PUBLISHABLE_KEY="$VITE_CLERK_PUBLISHABLE_KEY" -t postroom:<revision> .
+docker build -t postroom:<revision> .
 ```
 
 Provide server secrets at runtime through the host's existing protected env/secret mechanism. Never pass private keys or mailbox passwords as build arguments. Set `SOURCE_REVISION` to the immutable source commit/image revision. Use the same env file and database for migrations, web and worker.
@@ -22,9 +22,11 @@ Each web process has a Postgres pool of at most five connections; a worker reser
 
 ## Authentication
 
-Use a dedicated Clerk application, its supported TanStack Start integration and permitted user IDs. Set allowed origins and redirect URLs to the chosen hostname; configure Clerk sign-up policy to suit this private application. The app denies every protected data/action request unless a valid Clerk session belongs to `CLERK_ALLOWED_USER_IDS`. Removing an ID takes effect on the next request. Do not expose database or mail credentials to the browser.
+Use Better Auth with the app's Postgres-backed sessions, verified-email allowlist and Brevo transactional email. Set `BETTER_AUTH_URL` equal to `APP_ORIGIN` (HTTPS in production), a stable random `BETTER_AUTH_SECRET` of at least 32 characters, `BREVO_API_KEY`, `AUTH_EMAIL_FROM`, `AUTH_EMAIL_DAILY_LIMIT=40` and `AUTH_ALLOWED_EMAILS`. Removing an address revokes access on the next protected request. An empty allowlist denies everyone. No authentication key is compiled into the image.
 
-The publishable key is compiled into the sign-in/account UI, so build for the intended instance and supply the same key at runtime. Verify real sign-in, refresh, sign-out, profile and an unlisted account on the host. Local automation covers verification/authorization with an ephemeral signed issuer fixture, not hosted Clerk delivery.
+Password, email code, magic link and passkey use `/auth/sign-in`; `/profile` manages names, a database-stored photo, password and passkeys. Open sign-up is disabled. An approved address creates its account through an email code or magic link and can set a password through the reset email. Authentication tables are additive owner migrations; runtime must have access to the new auth/profile tables. No existing account migration is required because this service has never launched.
+
+Authenticate the sender domain in Brevo. Verify actual email delivery, sign-in, refresh, sign-out, photo upload and a non-allowlisted account on the host. Test passkeys on a real device. Local automation uses disposable users and an isolated mail boundary and does not prove hosted delivery or device passkeys. Do not expose database or mail credentials to the browser.
 
 ## Mailbox and scheduling
 
@@ -57,9 +59,9 @@ Keep private rule exports, credentials and operational evidence outside Git and 
 ## Immutable automated release
 
 The Release workflow checks main, builds native ARM64/AMD64 images with a pinned
-source revision and public Clerk key, and publishes an attested exact GHCR digest.
+source revision and public Better Auth runtime configuration.
 Deployment is gated by `DEPLOY_ENABLED == 'true'` (leave unset while preparing).
-Configure `VITE_CLERK_PUBLISHABLE_KEY` and `POSTROOM_BASE_URL` repository variables
+Configure `VITE_Better Auth runtime configuration
 and a protected main-only production environment with distinct Access/HMAC secrets.
 Never put mailbox data, private rule exports or runtime credentials in CI.
 
@@ -75,7 +77,7 @@ remain compatible with the previous image; mailbox changes are never reversed.
 Health and `bun server/accept.ts` are read-only, provider-free checks. Worker
 liveness requires progress within 60 seconds (idle cycles and run lock assertions),
 so a stalled worker fails health even if web remains healthy. Health/acceptance do
-not prove Clerk sign-in, IMAPS readiness, connection budgets or cutover readiness.
+not prove Better Auth runtime configuration.
 This integration does not authorize launch, seed/import, scheduling, mailbox
 operations, public routing or enabling releases. Keep existing rules paused and
 MAIL_MOVES_ENABLED=false until a separately approved cutover.

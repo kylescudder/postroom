@@ -1,14 +1,6 @@
-// External fixture harness only; never copied into the production image.
+// Disposable production-build preview, using the real sign-in flow.
 import config from '../server/index'
-const server = Bun.serve({
-  hostname: '127.0.0.1',
-  port: Number(process.env.PORT),
-  async fetch(request) {
-    const headers = new Headers(request.headers)
-    headers.set('Authorization', 'Bearer ' + process.env.E2E_SESSION_TOKEN)
-    return config.fetch(new Request(request, { headers }))
-  }
-})
+const server = Bun.serve(config)
 await Bun.write(
   'artifacts/preview.json',
   JSON.stringify({
