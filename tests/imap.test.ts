@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { evaluate } from '../src/server/evaluator'
 import { createMailbox } from '../src/server/mailbox'
+import { createInboxWatch } from '../src/server/inbox-watch'
 import { ruleInput, type Rule } from '../src/lib/rules'
-test('the TLS IMAP adapter fetches headers without marking read and uses UID MOVE', async () => {
+test('TLS IMAP reads safely, uses UID MOVE and watches arrivals through read-only IDLE', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'postroom-imap-'))
   const saved = { ...process.env }
   let moved = false
   const commands: string[] = []
+  let notify: ((count: number) => void) | undefined
   const raw =
     'From: Receipts <receipts@example.test>\r\nSubject: =?UTF-8?Q?Example_-__Monthly_Statement?=\r\nX-Routing-Class: monthly.report\r\nContent-Type: text/plain\r\nDate: Tue, 1 Dec 2026 10:00:00 +0000\r\n\r\n'
   const cert = dir + '/cert.pem',
@@ -36,7 +38,7 @@ test('the TLS IMAP adapter fetches headers without marking read and uses UID MOV
     { stdout: 'ignore', stderr: 'ignore' }
   )
   expect(await generated.exited).toBe(0)
-  const server = Bun.listen<{ buffer: string }>({
+  const server = Bun.listen<{ buffer: string; idleTag?: string }>({
     hostname: '127.0.0.1',
     port: 0,
     tls: { cert: await readFile(cert), key: await readFile(key) },
@@ -44,7 +46,7 @@ test('the TLS IMAP adapter fetches headers without marking read and uses UID MOV
       open(socket) {
         socket.data = { buffer: '' }
         socket.write(
-          '* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS] Postroom fixture\r\n'
+          '* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS IDLE] Postroom fixture\r\n'
         )
       },
       data(socket, chunk) {
@@ -57,9 +59,21 @@ test('the TLS IMAP adapter fetches headers without marking read and uses UID MOV
           const command = line.slice(tag.length + 1)
           const verb = command.split(' ')[0].toUpperCase()
           commands.push(verb === 'LOGIN' ? 'LOGIN [redacted]' : command)
+          if (verb === 'IDLE') {
+            socket.data.idleTag = tag
+            notify = (count) => {
+              socket.write(`* ${count} EXISTS\r\n`)
+            }
+            socket.write('+ Waiting\r\n')
+            continue
+          }
+          if (tag === 'DONE') {
+            socket.write(socket.data.idleTag + ' OK IDLE completed\r\n')
+            continue
+          }
           let data = ''
           if (verb === 'CAPABILITY')
-            data = '* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n'
+            data = '* CAPABILITY IMAP4rev1 MOVE UIDPLUS IDLE\r\n'
           else if (command === 'LIST "" ""')
             data = '* LIST (\\Noselect) "/" ""\r\n'
           else if (verb === 'LIST' || verb === 'LSUB')
@@ -94,6 +108,7 @@ test('the TLS IMAP adapter fetches headers without marking read and uses UID MOV
     }
   })
   let mailbox: ReturnType<typeof createMailbox> | undefined
+  let watch: ReturnType<typeof createInboxWatch> | undefined
   try {
     process.env.IMAP_HOST = 'localhost'
     process.env.IMAP_PORT = String(server.port)
@@ -152,7 +167,39 @@ test('the TLS IMAP adapter fetches headers without marking read and uses UID MOV
     expect(
       commands.some((c) => /^(?:UID )?(?:STORE|COPY|EXPUNGE|CLOSE)/.test(c))
     ).toBe(false)
+    await mailbox.close()
+    const beforeWatch = commands.length
+    let time = 0
+    const requests: number[] = []
+    watch = createInboxWatch({
+      now: () => time,
+      enqueue: async () => {
+        requests.push(time)
+      }
+    })
+    await watch.poll()
+    const deadline = Date.now() + 5000
+    while (!notify && Date.now() < deadline) await Bun.sleep(10)
+    expect(notify).toBeDefined()
+    await watch.poll()
+    expect(requests).toEqual([0])
+    notify!(1)
+    await Bun.sleep(30)
+    await watch.poll()
+    expect(requests).toEqual([0])
+    time = 3000
+    await watch.poll()
+    expect(requests).toEqual([0, 3000])
+    const watchCommands = commands.slice(beforeWatch)
+    expect(watchCommands).toContain('EXAMINE INBOX')
+    expect(watchCommands).toContain('IDLE')
+    expect(
+      watchCommands.some((c) =>
+        /^(?:UID )?(?:MOVE|STORE|COPY|EXPUNGE|SELECT)/.test(c)
+      )
+    ).toBe(false)
   } finally {
+    await watch?.stop()
     await mailbox?.close()
     server.stop(true)
     for (const k of [

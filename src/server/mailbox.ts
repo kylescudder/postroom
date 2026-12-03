@@ -13,25 +13,29 @@ export interface Mailbox {
   ): Promise<{ destinationUid?: string; destinationUidValidity?: string }>
   close(): Promise<void>
 }
-export function createMailbox(): Mailbox {
+export function createImapClient(watch = false) {
   const required = ['IMAP_HOST', 'IMAP_USER', 'IMAP_PASSWORD'] as const
   for (const name of required)
     if (!process.env[name])
       throw new Error('Mailbox configuration is incomplete')
-  const client = new ImapFlow({
+  return new ImapFlow({
     host: process.env.IMAP_HOST!,
     port: Number(process.env.IMAP_PORT || 993),
     secure: true,
     auth: { user: process.env.IMAP_USER!, pass: process.env.IMAP_PASSWORD! },
     logger: false,
-    disableAutoIdle: true,
+    disableAutoIdle: !watch,
+    ...(watch ? { maxIdleTime: 300_000, autoIdleDelay: 1000 } : {}),
     connectionTimeout: 15000,
-    socketTimeout: 30000,
+    socketTimeout: watch ? 1_800_000 : 30000,
     tls: {
       rejectUnauthorized: true,
       ...(process.env.IMAP_CA_CERT ? { ca: process.env.IMAP_CA_CERT } : {})
     }
   })
+}
+export function createMailbox(): Mailbox {
+  const client = createImapClient()
   client.on('error', () => {})
   const validity = () =>
     client.mailbox ? client.mailbox.uidValidity.toString() : ''

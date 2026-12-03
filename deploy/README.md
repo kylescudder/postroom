@@ -34,6 +34,28 @@ Retrieve mailbox credentials through the host's existing noninteractive secret m
 
 UI previews queue `dry_run` requests and need the continuous worker. A host scheduler may enqueue and drain one daily preview with `bun server/worker.ts --schedule` or, **only after cutover**, one live sweep with `bun server/worker.ts --schedule --live`. Use a timer with **10:00 Europe/London** and explicit DST handling. Do not silently use UTC for this local-time schedule. Do not run a loop to replay missed daily slots; one catch-up request suffices.
 
+For arrival-triggered execution, set `MAIL_WATCH_ENABLED=true` on the continuous
+worker and restart it. This adds one read-only IMAPS connection; check the
+provider's connection allowance. Keep a single continuous worker. The listener
+uses IDLE where available (ImapFlow polls otherwise), groups arrivals over three
+seconds and queues on the next two-second worker cycle. Automatic runs use trigger
+`imap`, preview mode until `MAIL_MOVES_ENABLED=true`, and the existing serial
+runner. A queued automatic request absorbs further notifications; arrivals during
+execution may queue one successor. Startup/reconnection and a 15-minute catch-up
+cover missed notifications. Catch-ups evaluate the
+whole INBOX under normal rule/candidate limits. Failed connections retry with
+bounded backoff and failed queue writes retry after 30 seconds; listener warnings
+omit credentials and raw provider errors.
+
+Enable the listener in preview mode first and inspect automatic run history.
+Verify an actual provider arrival and reconnection before relying on it. Check
+listener disconnect/queue warnings as well as failed runs: worker heartbeat health
+alone does not prove the listener is connected. The daily timer may remain as an
+additional sweep, but is not required for the listener's catch-up. One-shot
+`--schedule`/`--once` invocations never open the listener. To stop arrival-triggered
+runs, set `MAIL_WATCH_ENABLED=false` and restart the worker; already queued runs
+remain durable. To prevent live execution as well, disable `MAIL_MOVES_ENABLED`.
+
 Before production moves, compare previews against all original rules and exceptions, resolve discrepancies, and verify provider flags and reconciliation. Coordinate a window with no active old sweep; disable the old trigger, confirm it is stopped, then set `MAIL_MOVES_ENABLED=true` and enable the new trigger. There must be one production writer. A UI live button cannot override the environment switch.
 
 ## Recovery and retention

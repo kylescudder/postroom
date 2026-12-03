@@ -11,9 +11,11 @@ export class PublicError extends Error {
     super(message)
   }
 }
-export const listRules = async (): Promise<Rule[]> =>
+export const listRules = async (
+  store: Pick<typeof db, 'select'> = db
+): Promise<Rule[]> =>
   (
-    await db
+    await store
       .select()
       .from(rules)
       .where(eq(rules.retired, false))
@@ -115,6 +117,42 @@ export async function queueRun(mode: 'dry_run' | 'live', trigger: string) {
       })
       .returning()
   )[0]
+}
+
+// Coalesce notifications across workers without blocking the mailbox execution lock.
+// A running sweep may have one queued successor for arrivals it has not seen.
+export async function queueMailboxRun() {
+  return db.transaction(async (tx) => {
+    await tx.execute(query`select pg_advisory_xact_lock(8104617)`)
+    const mode = process.env.MAIL_MOVES_ENABLED === 'true' ? 'live' : 'dry_run'
+    const queued = (
+      await tx
+        .select()
+        .from(runs)
+        .where(
+          and(
+            eq(runs.trigger, 'imap'),
+            eq(runs.status, 'queued'),
+            eq(runs.mode, mode)
+          )
+        )
+        .limit(1)
+    )[0]
+    if (queued) return queued
+    const snapshot = await listRules(tx)
+    if (!snapshot.some((rule) => rule.enabled)) return
+    return (
+      await tx
+        .insert(runs)
+        .values({
+          mode,
+          trigger: 'imap',
+          snapshot,
+          sourceRevision: process.env.SOURCE_REVISION || 'development'
+        })
+        .returning()
+    )[0]
+  })
 }
 
 export async function importRules(raw: unknown, author = 'private import') {
