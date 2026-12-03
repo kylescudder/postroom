@@ -5,8 +5,14 @@ const AccountMenu = lazy(() =>
   }))
 )
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link } from '@tanstack/react-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult
+} from '@tanstack/react-query'
+import { safeAppPath } from '@/lib/auth/safe-path'
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -41,6 +47,14 @@ type State = {
   liveEnabled: boolean
   mailboxConfigured: boolean
 }
+class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message)
+  }
+}
 async function request<T>(
   path: string,
   method = 'GET',
@@ -52,7 +66,11 @@ async function request<T>(
     body: body ? JSON.stringify(body) : undefined
   })
   const result = await response.json()
-  if (!response.ok) throw new Error(result.error || 'The request failed.')
+  if (!response.ok)
+    throw new RequestError(
+      result.error || 'The request failed.',
+      response.status
+    )
   return result as T
 }
 const date = (value: string) =>
@@ -518,12 +536,46 @@ export function Postroom({
 }: {
   view?: 'overview' | 'rules' | 'runs'
 }) {
-  const client = useQueryClient()
   const state = useQuery({
     queryKey: ['state'],
     queryFn: () => request<State>('state'),
     refetchInterval: 5000
   })
+  const navigate = useNavigate()
+  const { href, pathname } = useLocation()
+  // A server-confirmed 401 also handles expiry without relying on a stale
+  // client session store immediately after sign-in.
+  const signedOut =
+    state.error instanceof RequestError && state.error.status === 401
+  useEffect(() => {
+    if (
+      signedOut &&
+      !state.isFetching &&
+      ['/', '/rules', '/runs'].includes(pathname)
+    )
+      void navigate({
+        href:
+          '/auth/sign-in?redirectTo=' + encodeURIComponent(safeAppPath(href)),
+        replace: true
+      })
+  }, [href, pathname, navigate, signedOut, state.isFetching])
+  if (state.isPending || signedOut)
+    return (
+      <p role='status' className='empty'>
+        Checking sign-in…
+      </p>
+    )
+  return <Workspace view={view} state={state} />
+}
+
+function Workspace({
+  view,
+  state
+}: {
+  view: 'overview' | 'rules' | 'runs'
+  state: UseQueryResult<State, Error>
+}) {
+  const client = useQueryClient()
   const [editor, setEditor] = useState<Rule | null | undefined>()
   const [selected, setSelected] = useState<Run | null>(null)
   const [search, setSearch] = useState('')
@@ -711,11 +763,14 @@ export function Postroom({
               <span className='large-mail'>
                 <Mail size={34} />
               </span>
-              <h2>Welcome to Postroom</h2>
+              <h2>Unable to load your workspace</h2>
               <p role='alert'>{state.error.message}</p>
-              <Link to='/sign-in' className='button primary'>
-                Sign in <ArrowRight size={17} />
-              </Link>
+              <button
+                className='button primary'
+                onClick={() => void state.refetch()}
+              >
+                Try again <RefreshCw size={17} />
+              </button>
             </div>
           ) : (
             data && (
