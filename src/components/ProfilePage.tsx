@@ -1,5 +1,5 @@
-import { Link, useNavigate } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSession } from '@better-auth-ui/react'
 import { useEffect, useState } from 'react'
 import { authClient } from '@/lib/auth-client'
@@ -8,23 +8,25 @@ import { UserProfile } from '@/components/auth/settings/account/user-profile'
 import { Passkeys } from '@/components/auth/passkey/passkeys'
 import { clearPendingSignIn } from '@/lib/pending-sign-in'
 import { BetterAuthUIProvider } from '@/components/BetterAuthUIProvider'
+import { AppShell } from '@/components/AppShell'
+import { stateQuery } from '@/lib/api'
 
 export function ProfilePage() {
+  const { data } = useQuery(stateQuery)
   return (
-    <div className='auth-shell min-h-screen px-4 py-8 sm:px-8'>
-      <main className='mx-auto w-full max-w-3xl'>
-        <Link
-          to='/'
-          className='text-muted-foreground underline underline-offset-4'
-        >
-          Back to Postroom
-        </Link>
-        <h1 className='mt-6 mb-8 text-3xl font-bold'>Your profile</h1>
+    <AppShell data={data} view='profile' section='Account' title='Profile'>
+      <div className='page-heading'>
+        <div>
+          <h1>Your profile</h1>
+          <p>Your name, photo, password and passkeys.</p>
+        </div>
+      </div>
+      <div className='auth-shell max-w-3xl'>
         <BetterAuthUIProvider redirectTo='/profile'>
           <BetterAuthProfile />
         </BetterAuthUIProvider>
-      </main>
-    </div>
+      </div>
+    </AppShell>
   )
 }
 

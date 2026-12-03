@@ -80,6 +80,10 @@ test('profile changes and photos persist, can be removed, and sign-out revokes t
   await expect(
     page.getByRole('heading', { name: 'Your profile' })
   ).toBeVisible()
+  // The profile keeps the workspace's sidebar and title bar.
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(navigation.getByRole('link', { name: 'Rules' })).toBeVisible()
+  await expect(page.locator('.topbar')).toContainText('Profile')
   await page
     .getByLabel('Display name', { exact: true })
     .fill('Example Operator ' + info.project.name)
