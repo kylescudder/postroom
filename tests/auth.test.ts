@@ -2,13 +2,27 @@ import { beforeEach, afterAll, expect, test } from 'bun:test'
 import { createPostroomAuth } from '../src/server/auth-factory'
 import { createProfileHandler } from '../src/server/profile-handler'
 import { readEnv } from '../src/server/env'
-import { db, sql } from '../src/server/db'
+import postgres from 'postgres'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import * as schema from '../src/server/schema'
 import {
   authEmailLimit,
   authRateLimit,
   authVerification
 } from '../src/server/auth-schema'
 import sharp from 'sharp'
+
+if (
+  !process.env.TEST_DATABASE_URL ||
+  process.env.DATABASE_URL !== process.env.TEST_DATABASE_URL
+)
+  throw new Error('Use bun run test with a disposable database')
+// Own this pool so auth teardown cannot close another suite's database client.
+const sql = postgres(process.env.TEST_DATABASE_URL, {
+  max: 2,
+  onnotice: () => {}
+})
+const db = drizzle(sql, { schema })
 
 const origin = 'https://postroom.auth.test'
 const emails = ['operator@example.test', 'other@example.test']
