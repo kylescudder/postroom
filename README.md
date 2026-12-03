@@ -112,6 +112,8 @@ Candidate IMAP searches are conservative supersets. Conditions that cannot be tr
 
 Conflicting destinations or KEEP decisions leave messages in INBOX. Safe reads use BODY.PEEK. Live execution requires IMAP MOVE and existing exact destination folders; there is no COPY/STORE/EXPUNGE fallback, folder creation, deletion or automatic undo.
 
+A failed run records its cause in run history: a missing destination folder (with the server's own spelling when only the separator or case differs), too many search candidates, a rejected search, missing headers, or a connection or login problem. Anything else is reported with the stage it stopped at. The worker also writes one line per failure to its log (`Run <id> failed while <stage>: …`) containing only the error class, Postroom's reason, the mail library's fixed codes and stack frame locations. Error messages and server responses are never logged or stored because they can echo the login, folder names or mail content.
+
 ## Private rule configuration
 
 `bun run db:seed` adds only a paused fictional example. Personal sender lists, folder names and business conditions belong in the database, managed through the site or a private import file. An example definition:

@@ -20,7 +20,12 @@ import {
 import { authUser, rules } from '../src/server/schema'
 import { ruleInput } from '../src/lib/rules'
 import { drainOne } from '../src/server/runner'
-import type { Mailbox, MailboxConfig } from '../src/server/mailbox'
+import {
+  MailboxError,
+  missingFolderMessage,
+  type Mailbox,
+  type MailboxConfig
+} from '../src/server/mailbox'
 if (
   !process.env.TEST_DATABASE_URL ||
   process.env.DATABASE_URL !== process.env.TEST_DATABASE_URL
@@ -169,11 +174,16 @@ test('an uncertain move is sanitized and blocks later live runs for that account
   const work = await account(alice, 'Work')
   await saveRule(definition([inbox, work]), alice)
   const run = await first(queueRun(alice, 'live', 'test', inbox))
-  await drainOne(fixture(true).factory)
+  const lines: string[] = []
+  await drainOne(fixture(true).factory, undefined, (l) => lines.push(l))
   const failed = await getRun(alice, run.id)
   expect(failed.status).toBe('partial')
   expect(failed.messages[0].outcome).toBe('uncertain')
+  expect(failed.error).toContain('A move could not be confirmed')
   expect(JSON.stringify(failed)).not.toContain('NEVER_LOG_ME')
+  expect(lines[0]).toContain('failed while moving messages: error=RunError')
+  expect(lines[0]).toContain('cause=(error=Error')
+  expect(lines[0]).not.toContain('NEVER_LOG_ME')
   const next = await first(queueRun(alice, 'live', 'test', inbox))
   const nextMail = fixture()
   await drainOne(nextMail.factory)
@@ -186,6 +196,86 @@ test('an uncertain move is sanitized and blocks later live runs for that account
   expect(otherMail.calls()).toBe(1)
   await expect(deleteAccount(alice, inbox)).rejects.toThrow()
 })
+test('failed runs record the specific cause and log only sanitized error details', async () => {
+  await saveRule(definition(), alice)
+  const cases: [Partial<Mailbox>, string, string][] = [
+    [
+      {
+        async open() {
+          throw new MailboxError(
+            'missing_folder',
+            missingFolderMessage(
+              ['INBOX/Receipts'],
+              ['INBOX', 'INBOX.Receipts'],
+              '.'
+            )
+          )
+        }
+      },
+      'This mailbox names it "INBOX.Receipts"',
+      'failed while opening the mailbox: error=MailboxError reason=missing_folder'
+    ],
+    [
+      {
+        async discover() {
+          throw new MailboxError(
+            'candidate_limit',
+            '2001 messages matched the mail server search, more than the limit of 2000.'
+          )
+        }
+      },
+      'more than the limit of 2000',
+      'failed while searching the inbox: error=MailboxError reason=candidate_limit'
+    ],
+    [
+      {
+        async discover() {
+          const error = new Error(
+            'LOGIN user password=NEVER_LOG_ME\nat fake (x:1:1)'
+          ) as Error & Record<string, unknown>
+          error.responseText = 'NEVER_LOG_ME'
+          error.executedCommand = 'A1 LOGIN NEVER_LOG_ME'
+          error.code = 'NEVER LOG ME'
+          error.responseStatus = 'BAD'
+          throw error
+        }
+      },
+      'Run stopped unexpectedly while searching the inbox',
+      'failed while searching the inbox: error=Error status=BAD'
+    ],
+    [
+      {
+        async open() {
+          throw Object.assign(new Error('NEVER_LOG_ME'), {
+            authenticationFailed: true
+          })
+        }
+      },
+      'rejected the username or password',
+      'authFailed=true'
+    ]
+  ]
+  for (const [override, history, logged] of cases) {
+    const run = await first(queueRun(alice, 'dry_run', 'test'))
+    const lines: string[] = []
+    const mail = fixture()
+    await drainOne(
+      () => ({ ...mail.mailbox, ...override }),
+      undefined,
+      (l) => lines.push(l)
+    )
+    const detail = await getRun(alice, run.id)
+    expect(detail.status).toBe('failed')
+    expect(detail.error).toContain(history)
+    expect(JSON.stringify(detail)).not.toContain('NEVER_LOG_ME')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toStartWith(`Run ${run.id} failed while`)
+    expect(lines[0]).toContain(logged)
+    expect(lines[0]).not.toContain('NEVER')
+    expect(lines[0]).not.toContain('Receipts')
+  }
+})
+
 test('a second worker cannot process a mailbox concurrently', async () => {
   await saveRule(definition(), alice)
   const run = await first(queueRun(alice, 'dry_run', 'test'))
