@@ -7,6 +7,7 @@ import {
   checkMailbox,
   createImapClient,
   createMailbox,
+  MailboxError,
   type MailboxConfig
 } from '../src/server/mailbox'
 import { createInboxWatch } from '../src/server/inbox-watch'
@@ -124,6 +125,19 @@ test('TLS IMAP reads safely, uses UID MOVE and watches arrivals through read-onl
       password: 'fixture'
     }
     await checkMailbox(config)
+    const wrongSeparator = createMailbox(config)
+    const missing = await wrongSeparator
+      .open(['INBOX.Receipts', 'INBOX/Archive'], false)
+      .catch((error) => error)
+    await wrongSeparator.close()
+    expect(missing).toBeInstanceOf(MailboxError)
+    expect(missing.reason).toBe('missing_folder')
+    expect(missing.message).toContain(
+      'Destination folder "INBOX.Receipts" was not found. This mailbox names it "INBOX/Receipts"'
+    )
+    expect(missing.message).toContain(
+      'Destination folder "INBOX/Archive" was not found in this mailbox. Create it or correct the rule\'s folder name (this server separates folders with "/").'
+    )
     mailbox = createMailbox(config)
     await mailbox.open(['INBOX/Receipts'], true)
     const rule: Rule = {

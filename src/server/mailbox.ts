@@ -90,11 +90,44 @@ export function isPublicAddress(address: string) {
 
 export class MailboxError extends Error {
   constructor(
-    readonly reason: 'private_host' | 'dns' | 'move' | 'incomplete',
-    message = reason
+    readonly reason:
+      | 'private_host'
+      | 'dns'
+      | 'move'
+      | 'incomplete'
+      | 'missing_folder'
+      | 'candidate_limit'
+      | 'search'
+      | 'headers',
+    message: string = reason
   ) {
     super(message)
   }
+}
+
+// Folder names belong to the account owner, so naming them in run history is safe.
+// The server's own spelling is suggested when only the separator or case differs.
+export function missingFolderMessage(
+  missing: string[],
+  folders: string[],
+  delimiter?: string
+) {
+  return missing
+    .slice(0, 3)
+    .map((folder) => {
+      const respelled = delimiter
+        ? folder.split(/[/.]/).join(delimiter).toLowerCase()
+        : undefined
+      const match = folders.find(
+        (f) =>
+          f.toLowerCase() === folder.toLowerCase() ||
+          f.toLowerCase() === respelled
+      )
+      if (match)
+        return `Destination folder "${folder}" was not found. This mailbox names it "${match}"; use that in the rule.`
+      return `Destination folder "${folder}" was not found in this mailbox. Create it or correct the rule's folder name${delimiter ? ` (this server separates folders with "${delimiter}")` : ''}.`
+    })
+    .join(' ')
 }
 export async function resolveMailHost(
   host: string,
@@ -191,9 +224,18 @@ export function createMailbox(config: MailboxConfig): Mailbox {
     async open(destinations, live) {
       await client.connect()
       if (!client.capabilities.has('MOVE')) throw new MailboxError('move')
-      const folders = new Set((await client.list()).map((f) => f.path))
-      if (destinations.some((d) => !folders.has(d)))
-        throw new Error('A destination folder is missing')
+      const listed = await client.list()
+      const folders = new Set(listed.map((f) => f.path))
+      const missing = destinations.filter((d) => !folders.has(d))
+      if (missing.length)
+        throw new MailboxError(
+          'missing_folder',
+          missingFolderMessage(
+            missing,
+            [...folders],
+            listed.find((f) => f.delimiter)?.delimiter
+          )
+        )
       await client.mailboxOpen('INBOX', { readOnly: !live })
     },
     async discover(rules) {
@@ -201,12 +243,14 @@ export function createMailbox(config: MailboxConfig): Mailbox {
       const plan = mailPlan(rules)
       for (const query of plan.queries) {
         const found = await client.search(query, { uid: true })
-        if (!Array.isArray(found)) throw new Error('Mailbox search failed')
+        if (!Array.isArray(found)) throw new MailboxError('search')
         found.forEach((uid) => uidSet.add(uid))
       }
-      if (uidSet.size > Number(process.env.MAX_CANDIDATES || 2000))
-        throw new Error(
-          'Candidate limit exceeded; narrow the rules before retrying'
+      const limit = Number(process.env.MAX_CANDIDATES || 2000)
+      if (uidSet.size > limit)
+        throw new MailboxError(
+          'candidate_limit',
+          `${uidSet.size} messages matched the mail server search, more than the limit of ${limit}. Add an "Equals" or "Contains" sender or subject condition so the server can narrow the search.`
         )
       const result: Mail[] = []
       // Fetch bounded headers per message; never fetch a complete message body.
@@ -220,7 +264,7 @@ export function createMailbox(config: MailboxConfig): Mailbox {
           { uid: true }
         )
         if (!fetched || fetched.uid !== uid || !fetched.headers)
-          throw new Error('Mailbox header retrieval failed')
+          throw new MailboxError('headers')
         const parsed = await PostalMime.parse(fetched.headers)
         const header = (key: string) =>
           parsed.headers.find((h) => h.key === key)?.value

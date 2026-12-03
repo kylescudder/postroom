@@ -5,16 +5,23 @@ import { appliesTo, ruleInput } from '../lib/rules'
 import { evaluate } from './evaluator'
 import { createMailbox, type Mailbox, type MailboxConfig } from './mailbox'
 import { hasUnresolvedMoves, loadMailboxConfig } from './store'
+import {
+  describeRunFailure,
+  RunError,
+  runFailureLog,
+  type RunStage
+} from './run-failure'
 const now = () => new Date().toISOString()
-class RunError extends Error {}
 export async function drainOne(
   factory: (config: MailboxConfig) => Mailbox = createMailbox,
-  progress: () => Promise<void> = async () => {}
+  progress: () => Promise<void> = async () => {},
+  log: (line: string) => void = (line) => console.error(line)
 ) {
   const lock = await sql.reserve()
   let acquired = false
   let mailbox: Mailbox | undefined
   let runId: string | undefined
+  let stage: RunStage = 'preparing the run'
   try {
     const [state] =
       await lock`select pg_try_advisory_lock(8104616) as locked, pg_backend_pid() as pid`
@@ -84,6 +91,7 @@ export async function drainOne(
         'Run snapshot contains an unsupported rule. Import a validated definition before retrying.'
       )
     if (!enabled.length) throw new RunError('This run has no enabled rules.')
+    stage = 'opening the mailbox'
     mailbox = factory(account.config)
     await mailbox.open(
       [...new Set(enabled.map((r) => r.destination))],
@@ -92,6 +100,7 @@ export async function drainOne(
     const seen = new Set<string>()
     // Initial discovery and one bounded pass for arrivals during the run.
     for (let pass = 0; pass < 2; pass++) {
+      stage = 'searching the inbox'
       const candidates = await mailbox.discover(enabled)
       for (const mail of candidates) {
         const key = mail.uidValidity + ':' + mail.uid
@@ -117,6 +126,7 @@ export async function drainOne(
           })
           .returning()
         if (decision.action !== 'move' || run.mode === 'dry_run') continue
+        stage = 'moving messages'
         if (!(await mailbox.exists(mail.uid, mail.uidValidity))) {
           await db
             .update(messages)
@@ -149,7 +159,7 @@ export async function drainOne(
           )
           if (await mailbox.exists(mail.uid, mail.uidValidity))
             throw new Error('Source remained after MOVE')
-        } catch {
+        } catch (moveError) {
           await db.transaction(async (tx) => {
             await tx
               .update(attempts)
@@ -164,7 +174,10 @@ export async function drainOne(
               .where(eq(messages.id, record.id))
           })
           // Stop the run: the next message must not proceed on an unhealthy connection.
-          throw new Error('Move completion is uncertain')
+          throw new RunError(
+            'A move could not be confirmed, so the run stopped. Review this run before another live run.',
+            { cause: moveError }
+          )
         }
         await db.transaction(async (tx) => {
           await tx
@@ -182,6 +195,7 @@ export async function drainOne(
       }
       if (run.mode === 'dry_run') break
     }
+    stage = 'checking results'
     if (run.mode === 'live') {
       const remaining = await mailbox.discover(enabled)
       for (const mail of remaining) {
@@ -227,6 +241,7 @@ export async function drainOne(
       .where(eq(runs.id, run.id))
     return true
   } catch (error) {
+    log(runFailureLog(runId, stage, error))
     if (runId) {
       // Only static, sanitized error messages enter history; provider errors may contain credentials.
       const rows = await db
@@ -243,10 +258,7 @@ export async function drainOne(
           )
             ? 'partial'
             : 'failed',
-          error:
-            error instanceof RunError
-              ? error.message
-              : 'Run could not complete safely. Check mailbox configuration, pending move intents and worker health.',
+          error: describeRunFailure(error, stage),
           finishedAt: now(),
           counts
         })
