@@ -165,14 +165,144 @@ test('profile changes and photos persist, can be removed, and sign-out revokes t
     page.getByRole('heading', { name: 'Your profile' })
   ).toBeVisible()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
-  await page.waitForURL('/')
-  await expect(
-    page.getByRole('heading', { name: 'Welcome to Postroom' })
-  ).toBeVisible()
+  await page.waitForURL(/\/auth\/sign-in/)
+  await expect(page.getByText('Admin sign-in', { exact: true })).toBeVisible()
   expect((await page.request.get('/api/state')).status()).toBe(401)
   await page.screenshot({
     path: info.outputPath('signed-out.png'),
     fullPage: true
   })
   await context.close()
+})
+
+test('signed-out workspace routes go straight to login and return to the requested page', async ({
+  browser,
+  baseURL
+}, info) => {
+  // No recordings of credential entry or authenticated storage state.
+  const context = await browser.newContext({
+    baseURL,
+    viewport: info.project.use.viewport,
+    storageState: { cookies: [], origins: [] },
+    extraHTTPHeaders: {
+      'cf-connecting-ip':
+        info.project.name === 'desktop' ? '192.0.2.20' : '192.0.2.21'
+    }
+  })
+  try {
+    const page = await context.newPage()
+    for (const path of ['/', '/runs', '/rules?source=bookmark#saved']) {
+      await page.goto(path)
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === '/auth/sign-in' &&
+          url.searchParams.get('redirectTo') === path
+      )
+      await expect(
+        page.getByText('Admin sign-in', { exact: true })
+      ).toBeVisible()
+      await expect(
+        page.getByRole('navigation', { name: 'Main navigation' })
+      ).toHaveCount(0)
+      await page.screenshot({
+        path: info.outputPath(
+          'login-from-' +
+            (path === '/'
+              ? 'overview'
+              : path.startsWith('/runs')
+                ? 'runs'
+                : 'rules') +
+            '.png'
+        ),
+        fullPage: true
+      })
+    }
+    await page
+      .getByLabel('Email', { exact: true })
+      .fill(process.env.E2E_USERNAME!)
+    await page
+      .getByLabel('Password', { exact: true })
+      .fill(process.env.E2E_PASSWORD!)
+    await page.getByRole('button', { name: /^sign in$/i }).click()
+    await expect(page).toHaveURL(baseURL + '/rules?source=bookmark#saved')
+    await expect(
+      page.getByRole('button', { name: 'New rule', exact: true })
+    ).toBeVisible()
+    await page.reload()
+    await expect(
+      page.getByRole('button', { name: 'New rule', exact: true })
+    ).toBeVisible()
+    await page.screenshot({
+      path: info.outputPath('returned-to-rules.png'),
+      fullPage: true
+    })
+  } finally {
+    await context.close()
+  }
+})
+
+test('an expired workspace session returns to login and hides cached workspace data', async ({
+  page,
+  context
+}, info) => {
+  await page.goto('/runs')
+  await expect(
+    page.getByRole('heading', { name: 'Run history', exact: true })
+  ).toBeVisible()
+  await context.clearCookies()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === '/auth/sign-in' &&
+      url.searchParams.get('redirectTo') === '/runs',
+    { timeout: 15000 }
+  )
+  await expect(page.getByText('Admin sign-in', { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('navigation', { name: 'Main navigation' })
+  ).toHaveCount(0)
+  expect((await page.request.get('/api/state')).status()).toBe(401)
+  await page.screenshot({
+    path: info.outputPath('expired-session-login.png'),
+    fullPage: true
+  })
+})
+
+test('permission and service errors stay on the workspace instead of redirecting to login', async ({
+  page
+}, info) => {
+  // Deliberately simulate backend failures at the state API boundary.
+  for (const status of [403, 500]) {
+    await page.route('**/api/state', (route) =>
+      route.fulfill({
+        status,
+        json: {
+          error:
+            status === 403
+              ? 'This account does not have access to Postroom.'
+              : 'The request could not be completed.'
+        }
+      })
+    )
+    await page.goto('/rules')
+    await expect(
+      page.getByRole('heading', { name: 'Unable to load your workspace' })
+    ).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText(
+      status === 403 ? 'does not have access' : 'could not be completed'
+    )
+    await expect(page).toHaveURL(/\/rules$/)
+    await page.screenshot({
+      path: info.outputPath('workspace-error-' + status + '.png'),
+      fullPage: true
+    })
+    await page.unroute('**/api/state')
+  }
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'New rule', exact: true })
+  ).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath('workspace-recovered.png'),
+    fullPage: true
+  })
 })
