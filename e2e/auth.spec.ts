@@ -53,6 +53,49 @@ test('password sign-in is offered alongside email code, magic link and passkey w
   await context.close()
 })
 
+test('an address that is no longer allowed cannot sign in, even with the right password', async ({
+  browser,
+  baseURL
+}, info) => {
+  const context = await browser.newContext({
+    baseURL,
+    viewport: info.project.use.viewport,
+    extraHTTPHeaders: {
+      'cf-connecting-ip':
+        info.project.name === 'desktop' ? '192.0.2.30' : '192.0.2.31'
+    },
+    storageState: { cookies: [], origins: [] }
+  })
+  try {
+    const page = await context.newPage()
+    await page.goto('/auth/sign-in?redirectTo=%2Frules')
+    await page
+      .getByLabel('Email', { exact: true })
+      .fill(process.env.E2E_OUTSIDER_USERNAME!)
+    await page
+      .getByLabel('Password', { exact: true })
+      .fill(process.env.E2E_OUTSIDER_PASSWORD!)
+    await page.getByRole('button', { name: /^sign in$/i }).click()
+    await expect(
+      page.getByText('This account does not have access.')
+    ).toBeVisible()
+    await expect(page).toHaveURL(/\/auth\/sign-in/)
+    await expect(
+      page.getByRole('navigation', { name: 'Main navigation' })
+    ).toHaveCount(0)
+    expect(
+      (await context.cookies()).some((c) => c.name.includes('session_token'))
+    ).toBe(false)
+    expect((await page.request.get('/api/state')).status()).toBe(401)
+    await page.screenshot({
+      path: info.outputPath('former-member-refused.png'),
+      fullPage: true
+    })
+  } finally {
+    await context.close()
+  }
+})
+
 test('profile changes and photos persist, can be removed, and sign-out revokes the session', async ({
   browser,
   baseURL
