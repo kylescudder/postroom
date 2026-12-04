@@ -20,6 +20,8 @@ try {
     AUTH_ALLOWED_EMAILS: 'operator@example.test',
     E2E_USERNAME: 'operator@example.test',
     E2E_PASSWORD: randomBytes(24).toString('base64url'),
+    E2E_OUTSIDER_USERNAME: 'former-member@example.test',
+    E2E_OUTSIDER_PASSWORD: randomBytes(24).toString('base64url'),
     MAIL_MOVES_ENABLED: 'false',
     MAILBOX_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     SOURCE_REVISION: process.env.SOURCE_REVISION || 'working-tree'

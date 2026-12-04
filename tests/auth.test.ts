@@ -6,10 +6,14 @@ import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from '../src/server/schema'
 import {
+  authAccount,
   authEmailLimit,
   authRateLimit,
+  authUser,
   authVerification
 } from '../src/server/auth-schema'
+import { randomUUID } from 'node:crypto'
+import { hashPassword } from 'better-auth/crypto'
 import sharp from 'sharp'
 
 if (
@@ -281,6 +285,75 @@ test('photos are private, processed, replaceable and removable; revoked/unverifi
   await sql`update auth_user set email_verified = true where email = ${emails[0]}`
   expect((await profileRequest('DELETE')).status).toBe(200)
   expect((await profileRequest()).status).toBe(404)
+})
+
+test('sign-in is refused, without starting a session, for removed or unverified addresses', async () => {
+  const password = 'Disposable Password123!'
+  async function credentialUser(email: string, emailVerified: boolean) {
+    const id = randomUUID()
+    await db
+      .insert(authUser)
+      .values({ id, name: 'Fixture', email, emailVerified })
+    await db.insert(authAccount).values({
+      id: randomUUID(),
+      accountId: id,
+      providerId: 'credential',
+      userId: id,
+      password: await hashPassword(password)
+    })
+    return id
+  }
+  const sessionsFor = async (userId: string) =>
+    (await sql`select 1 from auth_session where user_id = ${userId}`).length
+  const removed = await credentialUser('removed@example.test', true)
+  const unverified = await credentialUser(emails[1], false)
+  const operator = await credentialUser(emails[0], true)
+
+  // A wrong password still gets the ordinary answer, so the refusal below
+  // reveals nothing to someone who does not hold the credential.
+  expect(
+    (
+      await request('/sign-in/email', {
+        email: 'removed@example.test',
+        password: 'not-the-password'
+      })
+    ).status
+  ).toBe(401)
+  // Better Auth refuses unverified passwords itself ("Email not verified");
+  // the session hook is what stops the removed address.
+  for (const [email, userId, message] of [
+    ['removed@example.test', removed, 'This account does not have access.'],
+    [emails[1], unverified, 'Email not verified']
+  ] as const) {
+    await clearBudgets()
+    const refused = await request('/sign-in/email', { email, password })
+    expect(refused.status).toBe(403)
+    expect((await refused.json()).message).toBe(message)
+    expect(cookieOf(refused)).not.toContain('session_token=')
+    expect(await sessionsFor(userId)).toBe(0)
+  }
+
+  // Removing an address revokes sign-in for an account that used to work.
+  await clearBudgets()
+  expect(
+    (await request('/sign-in/email', { email: emails[0], password })).status
+  ).toBe(200)
+  const revokedAuth = createPostroomAuth(
+    db,
+    { ...settings, adminEmails: [emails[1]] },
+    async () => {},
+    async () => {}
+  )
+  await clearBudgets()
+  const revoked = await revokedAuth.handler(
+    new Request(origin + '/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: emails[0], password })
+    })
+  )
+  expect(revoked.status).toBe(403)
+  expect(await sessionsFor(operator)).toBe(1)
 })
 
 test('passkey registration requires a fresh, verified allowlisted session', async () => {
