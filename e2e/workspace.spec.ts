@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 test('rules can be created, revised, paused and found after reload', async ({
   page
@@ -102,6 +103,17 @@ test('a preview records proposed moves and keep reasons without moving mail', as
   ).toBeVisible()
   await expect(dialog.getByText('would move', { exact: true })).toHaveCount(3)
   await expect(dialog.getByText('moved', { exact: true })).toHaveCount(0)
+  // The mail server itself saw only read-only commands.
+  const commands = (await readFile(process.env.E2E_IMAP_LOG!, 'utf8')).split(
+    '\n'
+  )
+  expect(commands).toContain('EXAMINE INBOX')
+  expect(commands.some((c) => c.includes('BODY.PEEK[HEADER.FIELDS'))).toBe(true)
+  expect(
+    commands.filter((c) =>
+      /^(?:UID )?(?:MOVE|COPY|STORE|EXPUNGE)\b|^SELECT\b/i.test(c)
+    )
+  ).toEqual([])
   await page.screenshot({
     path: info.outputPath('preview-decisions.png'),
     fullPage: false

@@ -7,6 +7,8 @@ export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
   workers: 1,
   retries: 0,
+  // A committed test.only would silently drop the rest of the suite.
+  forbidOnly: !!process.env.CI,
   reporter: [
     ['list'],
     ['json', { outputFile: artifactDir + '/results.json' }],
@@ -15,7 +17,7 @@ export default defineConfig({
   outputDir: artifactDir + '/results',
   use: {
     baseURL: process.env.APP_ORIGIN,
-    storageState: 'artifacts/e2e/auth-state.json',
+    storageState: artifactDir + '/auth-state.json',
     screenshot: 'on',
     video: 'on',
     trace: 'retain-on-failure'

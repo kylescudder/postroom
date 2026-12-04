@@ -17,8 +17,10 @@ export default async function setup() {
     await page
       .getByRole('button', { name: 'Preview inbox', exact: true })
       .waitFor()
-    await page.context().storageState({ path: 'artifacts/e2e/auth-state.json' })
-    await chmod('artifacts/e2e/auth-state.json', 0o600)
+    const state =
+      (process.env.E2E_ARTIFACT_DIR || 'artifacts/e2e') + '/auth-state.json'
+    await page.context().storageState({ path: state })
+    await chmod(state, 0o600)
   } finally {
     await browser.close()
   }

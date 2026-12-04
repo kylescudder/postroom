@@ -80,3 +80,92 @@ test('mail accounts can be added, checked, edited and removed without exposing p
     fullPage: true
   })
 })
+
+test('an account check reaches the mail server and explains a rejected password', async ({
+  page,
+  request,
+  baseURL
+}, info) => {
+  const name = 'Fixture ' + info.project.name
+  try {
+    await page.goto('/accounts')
+    await page.getByRole('button', { name: 'Add account', exact: true }).click()
+    await page.getByLabel('Account name', { exact: true }).fill(name)
+    await page.getByLabel('IMAP server', { exact: true }).fill('localhost')
+    await page
+      .getByLabel('Port', { exact: true })
+      .fill(process.env.E2E_IMAP_PORT!)
+    await page
+      .getByLabel('Username', { exact: true })
+      .fill(process.env.E2E_IMAP_USERNAME!)
+    await page.getByLabel('Password').fill('not-the-mailbox-password')
+    await page
+      .getByRole('button', { name: 'Save account', exact: true })
+      .click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('status')).toContainText(
+      'rejected the username or password',
+      { timeout: 20000 }
+    )
+    await page.screenshot({ path: info.outputPath('rejected-password.png') })
+    // The corrected password is checked against the server; a successful
+    // save closes the dialog.
+    await page.getByLabel('Password').fill(process.env.E2E_IMAP_PASSWORD!)
+    await page
+      .getByRole('button', { name: 'Save account', exact: true })
+      .click()
+    await expect(dialog).not.toBeVisible({ timeout: 20000 })
+    const row = page.getByRole('button').filter({ hasText: name }).first()
+    await expect(row).toContainText('connected')
+    await page.reload()
+    await row.click()
+    await expect(dialog.getByRole('status')).toContainText(
+      'Connected. Postroom can read this inbox.'
+    )
+    await page.screenshot({ path: info.outputPath('connected.png') })
+    await page
+      .getByRole('button', { name: 'Delete account', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: 'Yes, delete account', exact: true })
+      .click()
+    await expect(dialog).not.toBeVisible()
+    await expect(
+      page.getByRole('button').filter({ hasText: name })
+    ).toHaveCount(0)
+  } finally {
+    // Never leave a second account behind: rules would then need an
+    // explicit account choice and unrelated journeys would fail.
+    const state = (await (await request.get('/api/state')).json()) as {
+      accounts: { id: string; name: string }[]
+    }
+    for (const account of state.accounts.filter((a) => a.name === name))
+      await request.delete('/api/accounts/' + account.id, {
+        headers: { Origin: baseURL! }
+      })
+  }
+})
+
+test('an account that a rule uses cannot be deleted', async ({
+  page
+}, info) => {
+  await page.goto('/accounts')
+  const studio = page
+    .getByRole('button')
+    .filter({ hasText: 'Studio mailbox' })
+    .first()
+  await studio.click()
+  await page
+    .getByRole('button', { name: 'Delete account', exact: true })
+    .click()
+  await page
+    .getByRole('button', { name: 'Yes, delete account', exact: true })
+    .click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
+    /Remove this account from \d+ rules? before deleting it\./
+  )
+  await page.screenshot({ path: info.outputPath('delete-refused.png') })
+  await page.reload()
+  await expect(studio).toBeVisible()
+  await expect(studio).toContainText('connected')
+})
