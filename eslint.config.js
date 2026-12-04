@@ -49,6 +49,21 @@ export default tseslint.config(
     }
   },
   {
+    // Focused, skipped or placeholder tests would pass CI while checking less.
+    files: ['tests/**/*.ts', 'e2e/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'MemberExpression[property.name=/^(only|skip|todo|fixme|skipIf|todoIf)$/]',
+          message:
+            'Do not commit focused, skipped or placeholder tests; fix or remove them.'
+        }
+      ]
+    }
+  },
+  {
     // Registry components intentionally co-export form hooks and style variants.
     files: ['src/components/auth/**/*.tsx', 'src/components/ui/**/*.tsx'],
     rules: { 'react-refresh/only-export-components': 'off' }

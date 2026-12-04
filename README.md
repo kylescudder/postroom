@@ -14,7 +14,7 @@ bun run dev
 
 Open http://localhost:3016 and sign in. After signing in, `bun run db:seed you@example.com` optionally adds a paused fictional example for that user; no personal rules are shipped. Add a mail account, then create your own rule and enable it before requesting a preview. The UI uses the real database; it never manufactures run results. Start `bun run worker` separately to process queued requests. Both processes must use the same database and environment.
 
-For an isolated preview with synthetic mail and a disposable database, use `bun e2e/run.ts --preview`. It creates a loopback-only fixture server, prints its URL and validates fixture identity with Better Auth's verifier. It does not connect to your mailbox. Stop it with Ctrl-C.
+For an isolated preview with synthetic mail and a disposable database, use `bun e2e/run.ts --preview`. It builds the app, starts it with the real worker and a loopback fixture mail server, and prints its URL. The fixture users' passwords are random and exist only in that process's environment. It never connects to your mailbox. Stop it with Ctrl-C.
 
 ## Checks
 
@@ -29,7 +29,9 @@ bun run build
 bun run test:e2e
 ```
 
-Tests provision disposable Postgres clusters using `initdb` and `pg_ctl` (Homebrew PostgreSQL on macOS). Adapter tests require `openssl`; browser tests need `bun x playwright install chromium`. The browser suite builds the production application, uses an ephemeral signing key with Better Auth's actual verifier and injects tokens through the supported Authorization header. Only the external Better Auth issuer and mailbox are fixtures. Hosted sign-in, account management, real mail-provider behavior and production deployment need separate verification.
+Tests provision disposable Postgres clusters using `initdb` and `pg_ctl` (Homebrew PostgreSQL on macOS; if Postgres stops with "postmaster became multithreaded", export `LC_ALL=en_US.UTF-8`). Adapter and browser tests require `openssl`; browser tests need `bun x playwright install chromium`.
+
+`bun run test:e2e` builds the production application and runs it with the real worker (`server/worker.ts`) against a throwaway database. Disposable users with random passwords sign in through the real sign-in page: an operator, a second allowlisted colleague (for cross-user checks) and a verified address that is not on the allowlist. The only external service replaced is the mail provider: a loopback IMAPS server (`scripts/imap-fixture.ts`) with a throwaway certificate and synthetic messages, which records every command so tests can prove previews never move mail. Brevo is configured with a dummy key and never called. A full run fails if any test is skipped, flaky or missing (`e2e/verify-results.ts`). Real passkeys, email delivery, real mail providers, live moves and production deployment need separate verification.
 
 ## Database
 

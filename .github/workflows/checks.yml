@@ -5,6 +5,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -39,5 +40,8 @@ jobs:
           path: |
             artifacts/e2e/results/**/*.png
             artifacts/e2e/results/**/*.webm
+            artifacts/e2e/results/**/trace.zip
             artifacts/e2e/results.json
+            artifacts/e2e/report/**
+            artifacts/e2e/imap-commands.log
           retention-days: 7
