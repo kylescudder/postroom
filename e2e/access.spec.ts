@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import postgres from 'postgres'
 import { clientIp, colleague, signedInContext } from './sign-in'
 
 type State = {
@@ -109,6 +110,50 @@ test('another user cannot see or change the operator’s rules, runs or accounts
     revision: account.revision
   })
   expect(after.runs.map((r) => r.id)).toContain(run.id)
+})
+
+test('a signed-in user who loses access is refused on their next request', async ({
+  browser,
+  baseURL
+}, info) => {
+  const user = colleague()
+  const { context, page } = await signedInContext(
+    browser,
+    baseURL!,
+    info,
+    user,
+    clientIp(info, 60)
+  )
+  const database = postgres(process.env.DATABASE_URL!, { max: 1 })
+  try {
+    expect((await page.request.get('/api/state')).status()).toBe(200)
+    // The session stays valid, but the account no longer qualifies: the same
+    // per-request check that enforces a removed allowlist address.
+    await database`update auth_user set email_verified = false where email = ${user.email}`
+    expect((await page.request.get('/api/state')).status()).toBe(403)
+    expect(
+      (
+        await page.request.post('/api/runs', {
+          headers: { Origin: baseURL! },
+          data: { mode: 'dry_run' }
+        })
+      ).status()
+    ).toBe(403)
+    await page.goto('/rules')
+    await expect(
+      page.getByRole('heading', { name: 'Unable to load your workspace' })
+    ).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('does not have access')
+    await expect(page.getByText('Colleague mailbox')).toHaveCount(0)
+    await page.screenshot({
+      path: info.outputPath('access-revoked.png'),
+      fullPage: true
+    })
+  } finally {
+    await database`update auth_user set email_verified = true where email = ${user.email}`
+    await database.end()
+    await context.close()
+  }
 })
 
 test('signed-out requests to every workspace API are refused', async ({
