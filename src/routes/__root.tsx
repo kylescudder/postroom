@@ -5,6 +5,7 @@ import {
   Scripts
 } from '@tanstack/react-router'
 import css from '../styles.css?url'
+import { NotFoundPage } from '../components/NotFoundPage'
 export const Route = createRootRoute({
   head: () => ({
     meta: [
@@ -19,6 +20,7 @@ export const Route = createRootRoute({
     ]
   }),
   component: Outlet,
+  notFoundComponent: NotFoundPage,
   shellComponent: ({ children }) => (
     <html lang='en'>
       <head>
