@@ -238,7 +238,14 @@ test('signed-out workspace routes go straight to login and return to the request
   })
   try {
     const page = await context.newPage()
-    for (const path of ['/', '/runs', '/rules?source=bookmark#saved']) {
+    // The server redirects before the page loads, so a URL fragment never
+    // reaches it; the path and query are what sign-in returns to.
+    for (const path of [
+      '/',
+      '/runs',
+      '/no-such-page',
+      '/rules?source=bookmark'
+    ]) {
       await page.goto(path)
       await expect(page).toHaveURL(
         (url) =>
@@ -254,11 +261,7 @@ test('signed-out workspace routes go straight to login and return to the request
       await page.screenshot({
         path: info.outputPath(
           'login-from-' +
-            (path === '/'
-              ? 'overview'
-              : path.startsWith('/runs')
-                ? 'runs'
-                : 'rules') +
+            (path === '/' ? 'overview' : path.slice(1).split('?')[0]) +
             '.png'
         ),
         fullPage: true
@@ -271,7 +274,7 @@ test('signed-out workspace routes go straight to login and return to the request
       .getByLabel('Password', { exact: true })
       .fill(process.env.E2E_PASSWORD!)
     await page.getByRole('button', { name: /^sign in$/i }).click()
-    await expect(page).toHaveURL(baseURL + '/rules?source=bookmark#saved')
+    await expect(page).toHaveURL(baseURL + '/rules?source=bookmark')
     await expect(
       page.getByRole('button', { name: 'New rule', exact: true })
     ).toBeVisible()

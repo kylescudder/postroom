@@ -4,8 +4,8 @@ import { MailQuestionMark } from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
 import { stateQuery } from '@/lib/api'
 
-// Unknown URLs. Signed-out visitors see it too: it shows nothing of theirs,
-// and the overview it links to sends them to sign-in.
+// Unknown URLs. Only signed-in admins reach it: the root route sends anyone
+// else to sign-in first.
 export function NotFoundPage() {
   const { data } = useQuery(stateQuery)
   return (

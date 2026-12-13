@@ -3,6 +3,7 @@ import { db } from './db'
 import { readEnv } from './env'
 import { createPostroomAuth } from './auth-factory'
 import { sendLinkEmail, sendLoginEmail } from './auth-email'
+import { isVerifiedAdmin } from './auth-policy'
 
 let instance: ReturnType<typeof createPostroomAuth> | undefined
 
@@ -34,4 +35,13 @@ export function getBetterAuth() {
       )
   )
   return instance
+}
+
+// The signed-in admin for this request, or null. The session's email must be
+// verified and still allowlisted, so removing an address revokes access at once.
+export async function getAdmin(headers: Headers) {
+  const session = await getBetterAuth().api.getSession({ headers })
+  return isVerifiedAdmin(session?.user, readEnv().AUTH_ALLOWED_EMAILS)
+    ? session!.user
+    : null
 }
