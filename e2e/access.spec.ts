@@ -139,11 +139,15 @@ test('a signed-in user who loses access is refused on their next request', async
         })
       ).status()
     ).toBe(403)
+    // Pages run the same check on the server, so the workspace never renders.
+    const refused = await page.request.get('/rules', { maxRedirects: 0 })
+    expect(refused.status()).toBe(302)
+    expect(refused.headers().location).toBe('/auth/sign-in?redirectTo=%2Frules')
     await page.goto('/rules')
+    await expect(page).toHaveURL(/\/auth\/sign-in\?redirectTo=%2Frules$/)
     await expect(
-      page.getByRole('heading', { name: 'Unable to load your workspace' })
-    ).toBeVisible()
-    await expect(page.getByRole('alert')).toContainText('does not have access')
+      page.getByRole('navigation', { name: 'Main navigation' })
+    ).toHaveCount(0)
     await expect(page.getByText('Colleague mailbox')).toHaveCount(0)
     await page.screenshot({
       path: info.outputPath('access-revoked.png'),
@@ -185,6 +189,55 @@ test('signed-out requests to every workspace API are refused', async ({
       const response = await anonymous.fetch(url, { method, data })
       expect(response.status(), `${method} ${url}`).toBe(401)
     }
+  } finally {
+    await anonymous.dispose()
+  }
+})
+
+test('signed-out page requests are sent to sign-in before any workspace HTML renders', async ({
+  playwright,
+  baseURL
+}) => {
+  const anonymous = await playwright.request.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] }
+  })
+  try {
+    // The overview, a workspace page with a query, and an unknown address.
+    for (const path of ['/', '/rules?source=bookmark', '/no-such-page']) {
+      const response = await anonymous.get(path, { maxRedirects: 0 })
+      expect(response.status(), path).toBe(302)
+      expect(response.headers().location, path).toBe(
+        '/auth/sign-in?redirectTo=' + encodeURIComponent(path)
+      )
+      const html = await response.text()
+      for (const text of [
+        'Main navigation',
+        'Your inbox, in order.',
+        'Run history',
+        'This page doesn’t exist',
+        'Studio receipts'
+      ])
+        expect(html, path).not.toContain(text)
+    }
+    // Sign-in, its emailed-link landings and the health check stay public.
+    for (const path of [
+      '/auth/sign-in',
+      '/auth/email-otp',
+      '/auth/magic-link',
+      '/auth/forgot-password',
+      '/auth/reset-password',
+      '/auth/callback',
+      '/auth/redirect',
+      '/healthz'
+    ])
+      expect(
+        (await anonymous.get(path, { maxRedirects: 0 })).status(),
+        path
+      ).toBe(200)
+    // The old sign-in address forwards to the real one, not back to itself.
+    const legacy = await anonymous.get('/sign-in', { maxRedirects: 0 })
+    expect(legacy.headers().location).toBe('/auth/sign-in')
   } finally {
     await anonymous.dispose()
   }

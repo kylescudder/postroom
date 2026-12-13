@@ -19,7 +19,8 @@ const AccountMenu = lazy(() =>
   }))
 )
 
-export type ShellView = 'overview' | 'rules' | 'runs' | 'accounts' | 'profile'
+export type ShellView =
+  'overview' | 'rules' | 'runs' | 'accounts' | 'profile' | 'not-found'
 
 // The sidebar and title bar every signed-in page shares. Callers own the
 // state query: a second observer here would refetch an errored query on every
