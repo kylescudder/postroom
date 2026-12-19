@@ -4,7 +4,7 @@ A private workspace for email rules, inbox previews and a durable record of ever
 
 ## Development
 
-Use **Bun 1.4.4**. Run `bun install --frozen-lockfile`, copy `.env.example` to `.env`, and configure a Better Auth instance and allowed user IDs. Provision a local Postgres database:
+Use **Bun 1.5.0**. Run `bun install --frozen-lockfile`, copy `.env.example` to `.env`, and configure a Better Auth instance and allowed user IDs. Provision a local Postgres database:
 
 ```sh
 docker run -d --name postroom-db -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postroom -p 5432:5432 postgres:18-alpine
