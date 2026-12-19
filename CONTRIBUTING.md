@@ -1,6 +1,6 @@
 # Development checks
 
-Use Bun 1.4.4 and install the committed dependencies with
+Use Bun 1.5.0 and install the committed dependencies with
 `bun install --frozen-lockfile`. This also installs the shared Husky hook.
 
 Before committing, stage the changes you intend to include. The pre-commit
