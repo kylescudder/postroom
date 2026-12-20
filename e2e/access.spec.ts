@@ -50,6 +50,9 @@ test('another user cannot see or change the operator’s rules, runs or accounts
     expect(state.rules.map((r) => r.id)).not.toContain(rule.id)
     expect(state.runs.map((r) => r.id)).not.toContain(run.id)
     expect(state.accounts.map((a) => a.id)).not.toContain(account.id)
+    const history = await api.get('/api/runs?q=' + run.id)
+    expect(history.status()).toBe(200)
+    expect((await history.json()).runs).toEqual([])
     expect((await api.get('/api/runs/' + run.id)).status()).toBe(404)
     expect((await api.get(`/api/rules/${rule.id}/revisions`)).status()).toBe(
       404
@@ -172,6 +175,7 @@ test('signed-out requests to every workspace API are refused', async ({
   const id = randomUUID()
   const routes: [string, string, unknown?][] = [
     ['GET', '/api/state'],
+    ['GET', '/api/runs'],
     ['GET', `/api/runs/${id}`],
     ['GET', `/api/rules/${id}/revisions`],
     ['POST', '/api/rules', { name: 'Anonymous' }],
