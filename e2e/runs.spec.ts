@@ -1,3 +1,4 @@
+import postgres from 'postgres'
 import { expect, test } from '@playwright/test'
 import { clientIp, colleague, signedInContext } from './sign-in'
 
@@ -96,5 +97,94 @@ test('a failed preview explains the folder problem, and the corrected rule succe
     await expect(row).toContainText('paused')
   } finally {
     await context.close()
+  }
+})
+
+test('older runs can be paged, opened and filtered by London date and mailbox', async ({
+  page
+}, info) => {
+  const database = postgres(process.env.DATABASE_URL!, { max: 1 })
+  const revision = 'history-' + info.project.name
+  try {
+    await database`
+      insert into runs (user_id, mode, trigger, status, account_name, created_at, source_revision)
+      select id, 'live', 'schedule', 'succeeded', 'Archive mailbox',
+        timestamptz '2025-06-01 23:00:00Z' + n * interval '1 day', ${revision}
+      from auth_user cross join generate_series(0, 102) n
+      where email = ${process.env.E2E_USERNAME!}`
+
+    await page.goto('/')
+    const recorded = page
+      .getByText('Recorded runs', { exact: true })
+      .locator('+ strong')
+    await expect(recorded).toHaveText(/^\d+$/)
+    expect(Number(await recorded.innerText())).toBeGreaterThan(103)
+    await page.getByRole('link', { name: 'View run history' }).click()
+    const older = page.getByRole('button', { name: 'Older runs' }).first()
+    const oldest = page.getByRole('button', {
+      name: /Archive mailbox.* 2 Jun 2025,/
+    })
+    await expect(older).toBeEnabled()
+    await expect(oldest).toHaveCount(0)
+    await older.click()
+    await expect(
+      page.getByText('Page 2', { exact: true }).first()
+    ).toBeVisible()
+    await older.click()
+    await expect(oldest).toBeVisible()
+    await expect(older).toBeDisabled()
+    await page.screenshot({
+      path: info.outputPath('third-page.png'),
+      fullPage: true
+    })
+    await oldest.click()
+    await expect(page.getByRole('dialog')).toContainText(revision)
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.getByRole('button', { name: 'Newer runs' }).first().click()
+    await expect(
+      page.getByText('Page 2', { exact: true }).first()
+    ).toBeVisible()
+
+    await page.getByLabel('From date').fill('2025-06-02')
+    await page.getByLabel('To date').fill('2025-06-02')
+    await page.getByLabel('Run mode').selectOption('live')
+    await page.getByLabel('Run trigger').selectOption('schedule')
+    await page.getByLabel('Search runs').fill('archive')
+    await expect(oldest).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: /Archive mailbox/ })
+    ).toHaveCount(1)
+    await expect(older).not.toBeVisible()
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth
+      )
+    ).toBe(true)
+    await page.screenshot({
+      path: info.outputPath('filtered.png'),
+      fullPage: true
+    })
+
+    await page.getByLabel('Filter runs').selectOption('failed')
+    await expect(page.getByText('No matching runs')).toBeVisible()
+    await page.getByLabel('To date').fill('2025-06-01')
+    await expect(page.getByRole('alert')).toContainText('end date')
+    await page.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(older).toBeEnabled()
+    await expect(page.getByLabel('From date')).toHaveValue('')
+    await expect(page.getByLabel('Search runs')).toHaveValue('')
+    await expect(
+      page.getByRole('button', { name: /Inbox preview/ }).first()
+    ).toBeVisible()
+    for (const params of [
+      'from=2025-02-29',
+      'from=2025-06-02&to=2025-06-01',
+      'before=invalid'
+    ]) {
+      expect((await page.request.get('/api/runs?' + params)).status()).toBe(400)
+    }
+  } finally {
+    await database`delete from runs where source_revision = ${revision}`
+    await database.end()
   }
 })

@@ -1,10 +1,13 @@
 import { getBetterAuth } from './auth'
 import { readEnv } from './env'
 import { isVerifiedAdmin } from './auth-policy'
+import { runFilters } from '../lib/run-filters'
 import { z } from 'zod'
 import {
   listRules,
   listRuns,
+  countRuns,
+  runPageSize,
   saveRule,
   getRun,
   queueRun,
@@ -78,15 +81,15 @@ export async function api(request: Request) {
         { error: 'Request origin is not allowed.' },
         { status: 403, headers }
       )
-    const path = new URL(request.url).pathname
-      .replace(/^\/api\//, '')
-      .split('/')
+    const url = new URL(request.url)
+    const path = url.pathname.replace(/^\/api\//, '').split('/')
     const userId = session.user.id
     let result: unknown
     if (path[0] === 'state' && request.method === 'GET')
       result = {
         rules: await listRules(userId),
-        runs: await listRuns(userId),
+        runs: await listRuns(userId, {}, 5),
+        runCount: await countRuns(userId),
         accounts: await listAccounts(userId),
         liveEnabled: process.env.MAIL_MOVES_ENABLED === 'true',
         accountsAvailable: (() => {
@@ -149,6 +152,13 @@ export async function api(request: Request) {
         path[1] ? z.uuid().parse(path[1]) : undefined,
         path[1] ? z.number().int().positive().parse(body.revision) : undefined
       )
+    } else if (path[0] === 'runs' && !path[1] && request.method === 'GET') {
+      const filters = runFilters.parse(Object.fromEntries(url.searchParams))
+      const rows = await listRuns(userId, filters, runPageSize + 1)
+      result = {
+        runs: rows.slice(0, runPageSize),
+        hasMore: rows.length > runPageSize
+      }
     } else if (path[0] === 'runs' && path[1] && request.method === 'GET')
       result = await getRun(userId, z.uuid().parse(path[1]))
     else if (path[0] === 'runs' && request.method === 'POST') {

@@ -6,6 +6,7 @@ export type Run = Awaited<ReturnType<typeof listRuns>>[number]
 export type State = {
   rules: Rule[]
   runs: Run[]
+  runCount: number
   accounts: MailAccount[]
   liveEnabled: boolean
   accountsAvailable: boolean

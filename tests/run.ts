@@ -3,7 +3,7 @@ import { command, testDatabase } from '../scripts/test-db'
 
 // Raise when adding tests. A file that silently stops being discovered, or a
 // skipped test, must fail the run instead of passing with less coverage.
-const MINIMUM_TESTS = 58
+const MINIMUM_TESTS = 61
 const report = 'artifacts/unit/junit.xml'
 
 await mkdir('artifacts/unit', { recursive: true })

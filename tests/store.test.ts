@@ -17,7 +17,7 @@ import {
   importRules,
   assignUnownedRules
 } from '../src/server/store'
-import { authUser, rules } from '../src/server/schema'
+import { authUser, rules, runs } from '../src/server/schema'
 import { ruleInput } from '../src/lib/rules'
 import { drainOne } from '../src/server/runner'
 import {
@@ -76,6 +76,93 @@ const definition = (accountIds = [inbox]) =>
     enabled: true
   })
 const first = async <T>(runs: Promise<T[]>) => (await runs)[0]
+test('history pages past 100 runs without skipping ties or including another owner', async () => {
+  const row = {
+    userId: alice,
+    createdAt: '2026-06-01T11:00:00Z',
+    mode: 'dry_run' as const,
+    trigger: 'manual'
+  }
+  const inserted = await db
+    .insert(runs)
+    .values(Array(103).fill(row))
+    .returning({ id: runs.id })
+  await db.insert(runs).values({ ...row, userId: bob })
+  const ids: string[] = []
+  for (let page = 0; page < 3; page++) {
+    const batch = await listRuns(alice, { before: ids.at(-1) })
+    expect(batch.length).toBe(page === 2 ? 3 : 50)
+    ids.push(...batch.map((run) => run.id))
+    // A new run between reads must not displace the next row.
+    if (!page)
+      await db
+        .insert(runs)
+        .values({ ...row, createdAt: '2026-06-02T00:00:00Z' })
+  }
+  expect(ids).toEqual(
+    inserted
+      .map((run) => run.id)
+      .sort()
+      .reverse()
+  )
+})
+
+test('history includes the entire London calendar day when the clocks change', async () => {
+  const rows = await db
+    .insert(runs)
+    .values(
+      [
+        '2026-10-24T22:59:59.999999Z',
+        '2026-10-24T23:00:00Z',
+        '2026-10-25T23:59:59.999999Z',
+        '2026-10-26T00:00:00Z'
+      ].map((createdAt) => ({
+        userId: alice,
+        mode: 'live' as const,
+        trigger: 'schedule',
+        createdAt
+      }))
+    )
+    .returning()
+  const day = '2026-10-25'
+  expect(
+    (await listRuns(alice, { from: day, to: day })).map((r) => r.id)
+  ).toEqual([rows[2].id, rows[1].id])
+  expect(await listRuns(alice, { from: day })).toHaveLength(3)
+  expect(await listRuns(alice, { to: day })).toHaveLength(3)
+})
+
+test('history combines run filters and searches literal mailbox text, IDs and modes', async () => {
+  const row = {
+    userId: alice,
+    accountName: 'Studio_100%',
+    mode: 'dry_run' as const,
+    trigger: 'imap',
+    status: 'failed'
+  }
+  const [match] = await db
+    .insert(runs)
+    .values([
+      row,
+      { ...row, mode: 'live' },
+      { ...row, status: 'succeeded' },
+      { ...row, trigger: 'manual' },
+      { ...row, accountName: 'Studio 1000' },
+      { ...row, userId: bob }
+    ])
+    .returning()
+  const result = await listRuns(alice, {
+    q: 'STUDIO_100%',
+    mode: 'dry_run',
+    trigger: 'imap',
+    status: 'failed'
+  })
+  expect(result.map((r) => r.id)).toEqual([match.id])
+  expect(await listRuns(alice, { q: match.id.slice(0, 12) })).toHaveLength(1)
+  expect(await listRuns(alice, { q: 'dry_run' })).toHaveLength(4)
+  expect(await listRuns(alice, { q: 'succeeded' })).toHaveLength(1)
+})
+
 test('edits preserve old revisions and reject stale writes', async () => {
   const rule = await saveRule(definition(), alice)
   await saveRule(

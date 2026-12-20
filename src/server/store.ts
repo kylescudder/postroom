@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { and, desc, eq, inArray, isNull, or, sql as query } from 'drizzle-orm'
+import type { runFilters } from '../lib/run-filters'
 import { db } from './db'
 import {
   rules,
@@ -133,13 +134,64 @@ export async function saveRule(
     }
   })
 }
-export const listRuns = (userId: string) =>
-  db
-    .select()
+export const countRuns = (userId: string) =>
+  db.$count(runs, eq(runs.userId, userId))
+
+export const runPageSize = 50
+
+export const listRuns = (
+  userId: string,
+  {
+    before,
+    from,
+    to,
+    status,
+    mode,
+    trigger,
+    q
+  }: z.infer<typeof runFilters> = {},
+  limit = runPageSize
+) => {
+  // Resolve the cursor in Postgres to keep the full timestamp precision.
+  const cursor = before
+    ? db
+        .select({ createdAt: runs.createdAt, id: runs.id })
+        .from(runs)
+        .where(and(eq(runs.userId, userId), eq(runs.id, before)))
+    : undefined
+  return db
+    .select({
+      id: runs.id,
+      accountName: runs.accountName,
+      mode: runs.mode,
+      trigger: runs.trigger,
+      status: runs.status,
+      createdAt: runs.createdAt,
+      counts: runs.counts
+    })
     .from(runs)
-    .where(eq(runs.userId, userId))
-    .orderBy(desc(runs.createdAt))
-    .limit(100)
+    .where(
+      and(
+        eq(runs.userId, userId),
+        status ? eq(runs.status, status) : undefined,
+        mode ? eq(runs.mode, mode) : undefined,
+        trigger ? eq(runs.trigger, trigger) : undefined,
+        q
+          ? query`strpos(lower(concat_ws(' ', ${runs.id}, ${runs.status}, ${runs.mode}, ${runs.accountName})), lower(${q})) > 0`
+          : undefined,
+        // Convert each local midnight separately. A London day can last 23 or 25 hours.
+        from
+          ? query`${runs.createdAt} >= (${from}::date::timestamp at time zone 'Europe/London')`
+          : undefined,
+        to
+          ? query`${runs.createdAt} < ((${to}::date + 1)::timestamp at time zone 'Europe/London')`
+          : undefined,
+        cursor ? query`(${runs.createdAt}, ${runs.id}) < ${cursor}` : undefined
+      )
+    )
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .limit(limit)
+}
 export async function getRun(userId: string, id: string) {
   const run = (
     await db

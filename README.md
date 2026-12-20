@@ -35,7 +35,7 @@ Tests provision disposable Postgres clusters using `initdb` and `pg_ctl` (Homebr
 
 ## Database
 
-Drizzle owns [src/server/schema.ts](src/server/schema.ts). Generate migrations with `bun run db:generate`, commit them and apply with `bun run db:migrate`. Migrations are additive. Column removal takes two releases: stop using it first, drop it after that image is deployed. Rule revisions and run snapshots are immutable through application operations. Run history shows the latest 100 runs, with individual detail by run ID through the API.
+Drizzle owns [src/server/schema.ts](src/server/schema.ts). Generate migrations with `bun run db:generate`, commit them and apply with `bun run db:migrate`. Migrations are additive. Column removal takes two releases: stop using it first, drop it after that image is deployed. Rule revisions and run snapshots are immutable through application operations. Run history pages through all recorded runs, newest first, in groups of 50. Search by mailbox name, status, mode or run ID and filter by status, mode, trigger and inclusive Europe/London dates. Individual run details remain available by run ID.
 
 ## Users and mail accounts
 

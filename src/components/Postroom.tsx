@@ -45,6 +45,7 @@ import {
   type Run,
   type State
 } from '../lib/api'
+import { RunHistory } from './RunHistory'
 import { AppShell } from './AppShell'
 
 type Detail = Awaited<ReturnType<typeof getRun>>
@@ -54,6 +55,7 @@ const date = (value: string) =>
   new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     timeZone: 'Europe/London'
@@ -974,6 +976,7 @@ function Workspace({
           `Queued ${runs.length} runs, one for each mail account with enabled rules.`
         )
       void client.invalidateQueries({ queryKey: ['state'] })
+      void client.invalidateQueries({ queryKey: ['runs'] })
     },
     onError: (e) => {
       setInfo('')
@@ -998,14 +1001,6 @@ function Workspace({
           .toLowerCase()
           .includes(search.toLowerCase()) &&
         (filter === 'all' || (filter === 'enabled' ? r.enabled : !r.enabled))
-    ) || []
-  const filteredRuns =
-    data?.runs.filter(
-      (r) =>
-        (r.id + ' ' + r.status + ' ' + r.mode)
-          .toLowerCase()
-          .includes(search.toLowerCase()) &&
-        (filter === 'all' || r.status === filter)
     ) || []
   return (
     <AppShell
@@ -1120,12 +1115,7 @@ function Workspace({
                     </span>
                     <div>
                       <span>Recorded runs</span>
-                      <strong>
-                        {data.runs.length}
-                        <small>
-                          {data.runs.length === 100 ? ' latest' : ''}
-                        </small>
-                      </strong>
+                      <strong>{data.runCount}</strong>
                     </div>
                     <Link to='/runs' aria-label='View run history'>
                       <ArrowRight size={18} />
@@ -1186,7 +1176,7 @@ function Workspace({
                   </Link>
                 </div>
                 <section className='panel'>
-                  <RunList runs={data.runs.slice(0, 5)} onOpen={setSelected} />
+                  <RunList runs={data.runs} onOpen={setSelected} />
                 </section>
                 <div className='bottom-grid'>
                   <section className='panel getting-started'>
@@ -1318,52 +1308,12 @@ function Workspace({
               />
             )}
             {view === 'runs' && (
-              <>
-                <div className='toolbar'>
-                  <div className='search-field'>
-                    <Search size={17} />
-                    <input
-                      aria-label='Search runs'
-                      placeholder='Search by status, mode or run ID'
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                  </div>
-                  <select
-                    aria-label='Filter runs'
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                  >
-                    <option value='all'>All statuses</option>
-                    {[
-                      'queued',
-                      'running',
-                      'succeeded',
-                      'partial',
-                      'failed',
-                      'interrupted'
-                    ].map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className='button secondary'
-                    disabled={!canRun || !data.liveEnabled || queue.isPending}
-                    onClick={() => queue.mutate('live')}
-                  >
-                    <Play size={15} />
-                    Run sweep
-                  </button>
-                </div>
-                <section className='panel'>
-                  <RunList runs={filteredRuns} onOpen={setSelected} />
-                </section>
-                <p className='footnote'>
-                  Showing up to 100 recent runs. Times shown in Europe/London.
-                </p>
-              </>
+              <RunHistory
+                canSweep={canRun && data.liveEnabled && !queue.isPending}
+                onSweep={() => queue.mutate('live')}
+              >
+                {(runs) => <RunList runs={runs} onOpen={setSelected} />}
+              </RunHistory>
             )}
           </>
         )
