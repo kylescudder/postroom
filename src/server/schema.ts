@@ -111,23 +111,39 @@ export const messages = pgTable(
     decision: jsonb('decision').$type<Decision>().notNull(),
     outcome: text('outcome').notNull(),
     destinationUid: text('destination_uid'),
-    error: text('error')
+    error: text('error'),
+    // The unresolved move attempt that made a live run skip this message.
+    heldBy: uuid('held_by')
   },
-  (t) => [uniqueIndex('run_message_unique').on(t.runId, t.uidValidity, t.uid)]
+  (t) => [
+    uniqueIndex('run_message_unique').on(t.runId, t.uidValidity, t.uid),
+    index('run_messages_held_by').on(t.heldBy)
+  ]
 )
-export const attempts = pgTable('move_attempts', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  messageId: uuid('message_id')
-    .notNull()
-    .references(() => messages.id),
-  status: text('status').notNull().default('pending'),
-  createdAt: time('created_at').defaultNow().notNull(),
-  finishedAt: time('finished_at'),
-  completion: jsonb('completion').$type<{
-    destinationUid?: string
-    destinationUidValidity?: string
-  }>()
-})
+export const attempts = pgTable(
+  'move_attempts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => messages.id),
+    status: text('status').notNull().default('pending'),
+    createdAt: time('created_at').defaultNow().notNull(),
+    finishedAt: time('finished_at'),
+    identityHash: text('identity_hash'),
+    accountRevision: integer('account_revision'),
+    checkedAt: time('checked_at'),
+    resolvedAt: time('resolved_at'),
+    resolution: text('resolution').$type<
+      'automatic' | 'owner_moved' | 'owner_released'
+    >(),
+    completion: jsonb('completion').$type<{
+      destinationUid?: string
+      destinationUidValidity?: string
+    }>()
+  },
+  (t) => [index('move_attempts_status').on(t.status)]
+)
 
 export * from './auth-schema'
 export * from './profile-schema'

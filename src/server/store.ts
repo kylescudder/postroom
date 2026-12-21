@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { and, desc, eq, inArray, isNull, or, sql as query } from 'drizzle-orm'
+import {
+  getTableColumns,
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  sql as query
+} from 'drizzle-orm'
 import type { runFilters } from '../lib/run-filters'
 import { db } from './db'
 import {
@@ -134,6 +142,35 @@ export async function saveRule(
     }
   })
 }
+// The latest finished live run for each of the owner's accounts, where it
+// failed. A later successful run clears the problem.
+export async function listFailures(userId: string) {
+  const latest = await db
+    .selectDistinctOn([runs.accountId], {
+      id: runs.id,
+      accountName: runs.accountName,
+      mode: runs.mode,
+      trigger: runs.trigger,
+      status: runs.status,
+      createdAt: runs.createdAt,
+      counts: runs.counts,
+      error: runs.error
+    })
+    .from(runs)
+    .innerJoin(mailAccounts, eq(mailAccounts.id, runs.accountId))
+    .where(
+      and(
+        eq(runs.userId, userId),
+        eq(mailAccounts.userId, userId),
+        eq(runs.mode, 'live'),
+        inArray(runs.status, ['succeeded', 'partial', 'failed', 'interrupted'])
+      )
+    )
+    .orderBy(runs.accountId, desc(runs.createdAt))
+  return latest
+    .filter((run) => run.status === 'failed' || run.status === 'interrupted')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
 export const countRuns = (userId: string) =>
   db.$count(runs, eq(runs.userId, userId))
 
@@ -202,7 +239,15 @@ export async function getRun(userId: string, id: string) {
   if (!run) throw new PublicError('Run not found', 404)
   return {
     ...run,
-    messages: await db.select().from(messages).where(eq(messages.runId, id))
+    messages: await db
+      .select({
+        ...getTableColumns(messages),
+        resolution: attempts.resolution,
+        resolvedAt: attempts.resolvedAt
+      })
+      .from(messages)
+      .leftJoin(attempts, eq(messages.id, attempts.messageId))
+      .where(eq(messages.runId, id))
   }
 }
 export async function history(userId: string, id: string) {
@@ -586,24 +631,6 @@ export async function queueScheduledRuns(mode: 'dry_run' | 'live') {
   for (const account of await listWatchedAccounts())
     if (await queueMailboxRun(account.id, 'schedule', mode)) queued++
   return queued
-}
-
-// Live runs are blocked by unresolved moves for the same account, and by any
-// unresolved move recorded before runs were linked to accounts.
-export async function hasUnresolvedMoves(accountId: string) {
-  const found = await db
-    .select({ id: attempts.id })
-    .from(attempts)
-    .innerJoin(messages, eq(attempts.messageId, messages.id))
-    .innerJoin(runs, eq(messages.runId, runs.id))
-    .where(
-      and(
-        inArray(attempts.status, ['pending', 'uncertain']),
-        or(eq(runs.accountId, accountId), isNull(runs.accountId))
-      )
-    )
-    .limit(1)
-  return found.length > 0
 }
 
 // ---- Operator tooling ----------------------------------------------------

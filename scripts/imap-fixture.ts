@@ -18,6 +18,7 @@ export type ImapFixture = {
   port: number
   /** PEM certificate to trust through IMAP_CA_CERT. */
   ca: string
+  addMessage: (folder: string, mail: FixtureMessage) => void
   commands: string[]
   stop: () => Promise<void>
 }
@@ -87,6 +88,12 @@ export async function startImapFixture(options: {
   }
   const ca = await readFile(cert, 'utf8')
   const inbox = [...options.messages].sort((a, b) => a.uid - b.uid)
+  const folders = new Map(
+    options.folders.map((name) => [
+      name,
+      name === 'INBOX' ? inbox : ([] as FixtureMessage[])
+    ])
+  )
   const commands: string[] = []
   let nextUid = Math.max(100, ...inbox.map((m) => m.uid)) + 1
   const record = (command: string) => {
@@ -148,23 +155,24 @@ export async function startImapFixture(options: {
                 .join('')
             )
           } else if (verb === 'SELECT' || verb === 'EXAMINE') {
-            socket.data.selected = 'INBOX'
+            socket.data.selected = unquote(command.slice(verb.length + 1))
             done(
-              `* FLAGS (\\Seen)\r\n* ${inbox.length} EXISTS\r\n* OK [UIDVALIDITY 42] Stable\r\n* OK [UIDNEXT ${nextUid}] Next\r\n`
+              `* FLAGS (\\Seen)\r\n* ${folders.get(socket.data.selected)?.length ?? 0} EXISTS\r\n* OK [UIDVALIDITY 42] Stable\r\n* OK [UIDNEXT ${nextUid}] Next\r\n`
             )
           } else if (verb === 'STATUS') {
             done('* STATUS "INBOX" (UIDVALIDITY 42)\r\n')
           } else if (/^UID SEARCH/i.test(command)) {
             // A superset is allowed: Postroom evaluates every candidate locally.
             const only = command.match(/\bUID (\d+)\s*$/i)
-            const uids = inbox
+            const uids = (folders.get(socket.data.selected!) ?? [])
               .map((m) => m.uid)
               .filter((uid) => !only || uid === Number(only[1]))
             done('* SEARCH' + uids.map((u) => ' ' + u).join('') + '\r\n')
           } else if (/^UID FETCH/i.test(command)) {
             const uid = Number(command.split(' ')[2])
-            const index = inbox.findIndex((m) => m.uid === uid)
-            const mail = inbox[index]
+            const selected = folders.get(socket.data.selected!) ?? []
+            const index = selected.findIndex((m) => m.uid === uid)
+            const mail = selected[index]
             if (mail && /BODY\.PEEK\[TEXT\]/i.test(command)) {
               const text = mail.text || ''
               socket.write(
@@ -185,7 +193,11 @@ export async function startImapFixture(options: {
           } else if (/^UID MOVE/i.test(command)) {
             const uid = Number(command.split(' ')[2])
             const index = inbox.findIndex((m) => m.uid === uid)
-            if (index >= 0) inbox.splice(index, 1)
+            const dest = unquote(command.split(' ').slice(3).join(' '))
+            if (index >= 0)
+              folders
+                .get(dest)
+                ?.push({ ...inbox.splice(index, 1)[0], uid: nextUid })
             socket.write(`${tag} OK [COPYUID 42 ${uid} ${nextUid++}] Moved\r\n`)
           } else if (verb === 'LOGOUT') {
             done('* BYE Closing\r\n')
@@ -199,6 +211,9 @@ export async function startImapFixture(options: {
     port: server.port,
     ca,
     commands,
+    addMessage(folder, mail) {
+      folders.get(folder)!.push(mail)
+    },
     async stop() {
       server.stop(true)
       await rm(dir, { recursive: true, force: true })

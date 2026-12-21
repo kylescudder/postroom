@@ -12,6 +12,7 @@ import {
   listAccounts,
   deleteAccount,
   loadMailboxConfig,
+  listFailures,
   queueMailboxRun,
   queueScheduledRuns,
   importRules,
@@ -20,6 +21,7 @@ import {
 import { authUser, rules, runs } from '../src/server/schema'
 import { ruleInput } from '../src/lib/rules'
 import { drainOne } from '../src/server/runner'
+import { listReviews } from '../src/server/move-review'
 import {
   MailboxError,
   missingFolderMessage,
@@ -184,6 +186,9 @@ function fixture(fail = false) {
   let moveCalls = 0
   const configs: MailboxConfig[] = []
   const mailbox: Mailbox = {
+    async findMoved() {
+      return undefined
+    },
     async open() {},
     async discover() {
       return moved
@@ -256,7 +261,7 @@ test('live moves require operator enablement and confirm source removal', async 
   expect(mail.calls()).toBe(1)
   expect(detail.messages[0].destinationUid).toBe('44')
 })
-test('an uncertain move is sanitized and blocks later live runs for that account only', async () => {
+test('an uncertain move holds only its message while unrelated mail keeps moving', async () => {
   process.env.MAIL_MOVES_ENABLED = 'true'
   const work = await account(alice, 'Work')
   await saveRule(definition([inbox, work]), alice)
@@ -273,15 +278,147 @@ test('an uncertain move is sanitized and blocks later live runs for that account
   expect(lines[0]).not.toContain('NEVER_LOG_ME')
   const next = await first(queueRun(alice, 'live', 'test', inbox))
   const nextMail = fixture()
+  const [original] = await nextMail.mailbox.discover([])
+  nextMail.mailbox.discover = async () => [
+    original,
+    { ...original, uid: '11', subject: 'Another receipt' }
+  ]
+  const moved: string[] = []
+  nextMail.mailbox.exists = async (uid) => !moved.includes(uid)
+  nextMail.mailbox.move = async (uid) => {
+    moved.push(uid)
+    return {}
+  }
   await drainOne(nextMail.factory)
-  expect((await getRun(alice, next.id)).status).toBe('failed')
-  expect(nextMail.calls()).toBe(0)
+  expect(moved).toEqual(['11'])
+  const result = await getRun(alice, next.id)
+  expect(result.status).toBe('partial')
+  expect(result.counts).toEqual({ held: 1, moved: 1 })
+  // The Problems page lists the held email once, with each run that skipped it.
+  const [review] = await listReviews(alice)
+  expect(review).toMatchObject({ runId: run.id, heldCount: 1 })
+  expect(review.lastHeldAt).toBeTruthy()
+  expect(result.messages.find((m) => m.outcome === 'held')?.heldBy).toBe(
+    review.id
+  )
+  expect(await listReviews(bob)).toEqual([])
   const other = await first(queueRun(alice, 'live', 'test', work))
   const otherMail = fixture()
   await drainOne(otherMail.factory)
   expect((await getRun(alice, other.id)).status).toBe('succeeded')
   expect(otherMail.calls()).toBe(1)
   await expect(deleteAccount(alice, inbox)).rejects.toThrow()
+})
+test('problems list only the latest failed live sweep for each of the owner’s accounts', async () => {
+  const work = await account(alice, 'Work')
+  const theirs = await account(bob, 'Theirs')
+  const at = (minutes: number) =>
+    new Date(Date.UTC(2026, 11, 1, 9, minutes)).toISOString()
+  const add = (
+    userId: string,
+    accountId: string,
+    mode: 'live' | 'dry_run',
+    status: string,
+    minutes: number
+  ) =>
+    db
+      .insert(runs)
+      .values({
+        userId,
+        accountId,
+        accountName: 'Name',
+        mode,
+        trigger: 'test',
+        status,
+        error: status === 'failed' ? 'The mail server timed out.' : null,
+        createdAt: at(minutes)
+      })
+      .returning({ id: runs.id })
+      .then(([run]) => run.id)
+  // Inbox: failed, then fixed by a later sweep. A newer queued run is ignored.
+  await add(alice, inbox, 'live', 'failed', 1)
+  await add(alice, inbox, 'live', 'succeeded', 2)
+  await add(alice, inbox, 'live', 'failed', 3)
+  await add(alice, inbox, 'live', 'succeeded', 4)
+  // Work: latest finished live sweep failed; failed previews never count.
+  const failed = await add(alice, work, 'live', 'failed', 5)
+  await add(alice, work, 'dry_run', 'failed', 6)
+  await add(alice, work, 'live', 'queued', 7)
+  await add(bob, theirs, 'live', 'failed', 8)
+  const problems = await listFailures(alice)
+  expect(problems.map((run) => run.id)).toEqual([failed])
+  expect(problems[0].error).toBe('The mail server timed out.')
+  expect((await listFailures(bob)).length).toBe(1)
+})
+test('a later live run reconciles a lost MOVE acknowledgement without retrying it', async () => {
+  process.env.MAIL_MOVES_ENABLED = 'true'
+  await saveRule(definition(), alice)
+  const original = await first(queueRun(alice, 'live', 'test'))
+  const lost = fixture(true)
+  const [mail] = await lost.mailbox.discover([])
+  lost.mailbox.discover = async () => [
+    { ...mail, headers: { 'message-id': ['<receipt@example.test>'] } }
+  ]
+  await drainOne(lost.factory, undefined, () => {})
+  const next = fixture()
+  next.mailbox.discover = async () => []
+  next.mailbox.findMoved = async (proof) => {
+    expect(proof.destination).toBe('INBOX/Receipts')
+    return { destinationUid: '53', destinationUidValidity: '88' }
+  }
+  await queueRun(alice, 'dry_run', 'test')
+  await drainOne(next.factory)
+  expect((await getRun(alice, original.id)).counts).toEqual({ uncertain: 1 })
+  await queueRun(alice, 'live', 'test')
+  await drainOne(next.factory)
+  const detail = await getRun(alice, original.id)
+  expect(detail.counts).toEqual({ moved: 1 })
+  expect(detail.status).toBe('partial')
+  expect(detail.messages[0]).toMatchObject({
+    outcome: 'moved',
+    destinationUid: '53'
+  })
+  expect(next.calls()).toBe(0)
+})
+test('only the owner can release a held move once, and only a subsequent live run may retry', async () => {
+  const { listReviews, reviewMove } = await import('../src/server/move-review')
+  process.env.MAIL_MOVES_ENABLED = 'true'
+  await saveRule(definition(), alice)
+  const run = await first(queueRun(alice, 'live', 'test'))
+  const lost = fixture(true)
+  await drainOne(lost.factory, undefined, () => {})
+  const [review] = await listReviews(alice)
+  expect(review).toMatchObject({
+    accountName: 'Personal',
+    subject: 'Your monthly receipt',
+    destination: 'INBOX/Receipts',
+    runId: run.id
+  })
+  expect(await listReviews(bob)).toEqual([])
+  await expect(reviewMove(bob, review.id, 'owner_released')).rejects.toThrow(
+    'not found'
+  )
+  const lock = await sql.reserve()
+  try {
+    await lock`select pg_advisory_lock(8104616)`
+    await expect(
+      reviewMove(alice, review.id, 'owner_released')
+    ).rejects.toThrow('busy')
+  } finally {
+    await lock`select pg_advisory_unlock(8104616)`
+    lock.release()
+  }
+  await reviewMove(alice, review.id, 'owner_released')
+  expect(await listReviews(alice)).toEqual([])
+  await expect(reviewMove(alice, review.id, 'owner_moved')).rejects.toThrow(
+    'already'
+  )
+  expect((await getRun(alice, run.id)).counts).toEqual({ not_moved: 1 })
+  expect(lost.calls()).toBe(1)
+  await queueRun(alice, 'live', 'test')
+  const next = fixture()
+  await drainOne(next.factory)
+  expect(next.calls()).toBe(1)
 })
 test('failed runs record the specific cause and log only sanitized error details', async () => {
   await saveRule(definition(), alice)

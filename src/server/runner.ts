@@ -3,8 +3,14 @@ import { db, sql } from './db'
 import { runs, messages, attempts } from './schema'
 import { appliesTo, ruleInput } from '../lib/rules'
 import { evaluate } from './evaluator'
-import { createMailbox, type Mailbox, type MailboxConfig } from './mailbox'
-import { hasUnresolvedMoves, loadMailboxConfig } from './store'
+import {
+  createMailbox,
+  mailIdentity,
+  type Mailbox,
+  type MailboxConfig
+} from './mailbox'
+import { loadMailboxConfig } from './store'
+import { heldMessages } from './move-review'
 import {
   describeRunFailure,
   RunError,
@@ -76,10 +82,6 @@ export async function drainOne(
     )
     if (!account)
       throw new RunError('The mail account for this run was removed.')
-    if (run.mode === 'live' && (await hasUnresolvedMoves(run.accountId)))
-      throw new RunError(
-        'Unresolved move attempts block live execution. Review the earlier interrupted or partial run before retrying.'
-      )
     if (run.mode === 'live' && process.env.MAIL_MOVES_ENABLED !== 'true')
       throw new RunError('Live moves are disabled by the operator.')
     const accountId = run.accountId
@@ -91,8 +93,12 @@ export async function drainOne(
         'Run snapshot contains an unsupported rule. Import a validated definition before retrying.'
       )
     if (!enabled.length) throw new RunError('This run has no enabled rules.')
-    stage = 'opening the mailbox'
     mailbox = factory(account.config)
+    const held =
+      run.mode === 'live'
+        ? await heldMessages(accountId, account.revision, mailbox, assertLock)
+        : undefined
+    stage = 'opening the mailbox'
     await mailbox.open(
       [...new Set(enabled.map((r) => r.destination))],
       run.mode === 'live'
@@ -108,6 +114,7 @@ export async function drainOne(
         seen.add(key)
         await assertLock()
         const decision = evaluate(mail, enabled)
+        const onHold = held?.(mail)
         const [record] = await db
           .insert(messages)
           .values({
@@ -117,15 +124,18 @@ export async function drainOne(
             subject: mail.subject,
             date: mail.date,
             decision,
-            outcome:
-              decision.action === 'move'
+            heldBy: onHold ?? null,
+            outcome: onHold
+              ? 'held'
+              : decision.action === 'move'
                 ? run.mode === 'dry_run'
                   ? 'would_move'
                   : 'not_attempted'
                 : 'kept'
           })
           .returning()
-        if (decision.action !== 'move' || run.mode === 'dry_run') continue
+        if (onHold || decision.action !== 'move' || run.mode === 'dry_run')
+          continue
         stage = 'moving messages'
         if (!(await mailbox.exists(mail.uid, mail.uidValidity))) {
           await db
@@ -143,7 +153,11 @@ export async function drainOne(
           return (
             await tx
               .insert(attempts)
-              .values({ messageId: record.id })
+              .values({
+                messageId: record.id,
+                identityHash: mailIdentity(mail),
+                accountRevision: account.revision
+              })
               .returning()
           )[0]
         })
@@ -233,7 +247,7 @@ export async function drainOne(
     await db
       .update(runs)
       .set({
-        status: counts.deferred ? 'partial' : 'succeeded',
+        status: counts.deferred || counts.held ? 'partial' : 'succeeded',
         finishedAt: now(),
         heartbeat: now(),
         counts

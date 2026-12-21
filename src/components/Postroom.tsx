@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-query'
 import { safeAppPath } from '@/lib/auth/safe-path'
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowRight,
   ChevronRight,
@@ -42,6 +43,8 @@ import {
   request,
   RequestError,
   stateQuery,
+  accountProblems,
+  problemCount,
   type Run,
   type State
 } from '../lib/api'
@@ -50,7 +53,7 @@ import { AppShell } from './AppShell'
 
 type Detail = Awaited<ReturnType<typeof getRun>>
 type Revision = Awaited<ReturnType<typeof history>>[number]
-type View = 'overview' | 'rules' | 'runs' | 'accounts'
+type View = 'overview' | 'rules' | 'runs' | 'accounts' | 'problems'
 const date = (value: string) =>
   new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
@@ -441,6 +444,111 @@ function RuleEditor({
     </Dialog>
   )
 }
+type Review = State['reviews'][number]
+
+function ReviewDialog({
+  review,
+  onClose,
+  onSaved
+}: {
+  review: Review
+  onClose: () => void
+  onSaved: (message: string) => void
+}) {
+  const [choice, setChoice] = useState<'owner_moved' | 'owner_released'>()
+  const client = useQueryClient()
+  const save = useMutation({
+    mutationFn: (resolution: NonNullable<typeof choice>) =>
+      request('moves/' + review.id, 'POST', { resolution }),
+    onSuccess: async (_, resolution) => {
+      await Promise.all(
+        ['state', 'runs', 'run'].map((key) =>
+          client.invalidateQueries({ queryKey: [key] })
+        )
+      )
+      onSaved(
+        resolution === 'owner_moved'
+          ? 'Move confirmed. No email was moved.'
+          : 'Hold released. The next live run can apply your rules to this message.'
+      )
+    }
+  })
+  return (
+    <Dialog title='Review move' onClose={onClose}>
+      <div className='move-summary'>
+        <strong>{review.subject || 'Subject not retained'}</strong>
+        <dl>
+          <dt>Mailbox</dt>
+          <dd>{review.accountName}</dd>
+          <dt>Sent</dt>
+          <dd>{review.date || 'Unknown'}</dd>
+          <dt>Destination</dt>
+          <dd>{review.destination}</dd>
+          <dt>Attempted</dt>
+          <dd>{date(review.createdAt)} London time</dd>
+        </dl>
+      </div>
+      <fieldset className='move-options' disabled={save.isPending}>
+        <legend>Where did you find this email?</legend>
+        <p>
+          Check both folders in your mail app. If you’re unsure or see copies in
+          both, cancel to keep the hold.
+        </p>
+        <label>
+          <input
+            type='radio'
+            name='location'
+            checked={choice === 'owner_moved'}
+            onChange={() => setChoice('owner_moved')}
+          />
+          <span>
+            Only in the destination
+            <small>
+              Record the move as complete. This sends no mail commands.
+            </small>
+          </span>
+        </label>
+        <label>
+          <input
+            type='radio'
+            name='location'
+            checked={choice === 'owner_released'}
+            onChange={() => setChoice('owner_released')}
+          />
+          <span>
+            Only in the inbox
+            <small>
+              Release the hold. Your rules may move this email on the next live
+              run.
+            </small>
+          </span>
+        </label>
+      </fieldset>
+      {save.error && (
+        <p role='alert' className='notice danger'>
+          {save.error.message}
+        </p>
+      )}
+      <div className='dialog-footer'>
+        <button
+          className='button secondary'
+          onClick={onClose}
+          disabled={save.isPending}
+        >
+          Cancel
+        </button>
+        <button
+          className='button primary'
+          onClick={() => choice && save.mutate(choice)}
+          disabled={!choice || save.isPending}
+        >
+          Save decision
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
 function RunDetails({ run, onClose }: { run: Run; onClose: () => void }) {
   const query = useQuery({
     queryKey: ['run', run.id],
@@ -510,7 +618,21 @@ function RunDetails({ run, onClose }: { run: Run; onClose: () => void }) {
                         {m.decision.destination}
                       </small>
                     )}
-                    {m.error && <p className='error-text'>{m.error}</p>}
+                    {m.resolution && m.resolvedAt ? (
+                      <p>
+                        {m.resolution === 'automatic'
+                          ? 'Automatically confirmed'
+                          : m.resolution === 'owner_moved'
+                            ? 'Confirmed by you'
+                            : 'Hold released by you'}{' '}
+                        · {date(m.resolvedAt)}
+                      </p>
+                    ) : (
+                      m.error && <p className='error-text'>{m.error}</p>
+                    )}
+                    {m.outcome === 'held' && (
+                      <p>Skipped because an earlier move was unconfirmed.</p>
+                    )}
                   </div>
                   <Badge value={m.outcome} />
                 </article>
@@ -598,6 +720,151 @@ function RunList({
         <br />
         Every run will leave a record here.
       </p>
+    </div>
+  )
+}
+const plural = (n: number, one: string, many = one + 's') =>
+  `${n} ${n === 1 ? one : many}`
+function ProblemList({
+  state,
+  onReview,
+  onRun,
+  onAccount
+}: {
+  state: State
+  onReview: (id: string) => void
+  onRun: (run: Run) => void
+  onAccount: (account: MailAccount) => void
+}) {
+  const accounts = accountProblems(state)
+  if (!problemCount(state))
+    return (
+      <section className='panel'>
+        <div className='empty'>
+          <ShieldCheck size={30} />
+          <h3>Nothing needs your attention</h3>
+          <p>
+            Held emails, failed sweeps and accounts that can’t connect
+            <br />
+            will appear here.
+          </p>
+        </div>
+      </section>
+    )
+  return (
+    <div className='problem-sections'>
+      {!!state.reviews.length && (
+        <section aria-labelledby='held-heading'>
+          <div className='section-heading'>
+            <div>
+              <h2 id='held-heading'>Held emails</h2>
+              <p>
+                Postroom couldn’t confirm these moves, so it leaves each email
+                alone until it’s checked. Other mail keeps sorting.
+              </p>
+            </div>
+          </div>
+          <div className='panel run-list'>
+            {state.reviews.map((review) => (
+              <button
+                key={review.id}
+                className='run-row'
+                onClick={() => onReview(review.id)}
+              >
+                <span className='run-icon problem'>
+                  <Mail size={19} />
+                </span>
+                <span className='run-label'>
+                  <strong>{review.subject || 'Subject not retained'}</strong>
+                  <small>
+                    {review.accountName} · to {review.destination}
+                  </small>
+                  <small>
+                    Move attempted {date(review.createdAt)}
+                    {review.heldCount && review.lastHeldAt
+                      ? ` · skipped in ${plural(review.heldCount, 'live run')}, last ${date(review.lastHeldAt)}`
+                      : ''}
+                  </small>
+                </span>
+                <span className='problem-action'>Review</span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {!!state.failures.length && (
+        <section aria-labelledby='failed-heading'>
+          <div className='section-heading'>
+            <div>
+              <h2 id='failed-heading'>Failed sweeps</h2>
+              <p>
+                The latest inbox sweep for these accounts didn’t finish. The
+                next successful sweep clears it.
+              </p>
+            </div>
+          </div>
+          <div className='panel run-list'>
+            {state.failures.map((run) => (
+              <button
+                key={run.id}
+                className='run-row'
+                onClick={() => onRun(run)}
+              >
+                <span className='run-icon problem'>
+                  <ArrowDownLeft size={19} />
+                </span>
+                <span className='run-label'>
+                  <strong>{run.accountName || 'Removed account'}</strong>
+                  <small>{date(run.createdAt)}</small>
+                  {run.error && <p className='error-text'>{run.error}</p>}
+                </span>
+                <Badge value={run.status} />
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {!!accounts.length && (
+        <section aria-labelledby='accounts-heading'>
+          <div className='section-heading'>
+            <div>
+              <h2 id='accounts-heading'>Mail accounts</h2>
+              <p>
+                Postroom couldn’t sign in to these accounts on its last check.
+              </p>
+            </div>
+          </div>
+          <div className='panel run-list'>
+            {accounts.map((account) => (
+              <button
+                key={account.id}
+                className='run-row'
+                onClick={() => onAccount(account)}
+              >
+                <span className='run-icon problem'>
+                  <AtSign size={19} />
+                </span>
+                <span className='run-label'>
+                  <strong>{account.name}</strong>
+                  <small>
+                    {account.username}
+                    {account.checkedAt
+                      ? ' · checked ' + date(account.checkedAt)
+                      : ''}
+                  </small>
+                  {account.checkMessage && (
+                    <p className='error-text'>{account.checkMessage}</p>
+                  )}
+                </span>
+                <span className='problem-action'>Open account</span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
 }
@@ -929,7 +1196,7 @@ export function Postroom({ view = 'overview' }: { view?: View }) {
     if (
       signedOut &&
       !state.isFetching &&
-      ['/', '/rules', '/runs', '/accounts'].includes(pathname)
+      ['/', '/rules', '/runs', '/accounts', '/problems'].includes(pathname)
     )
       void navigate({
         href:
@@ -962,6 +1229,8 @@ function Workspace({
   const [selected, setSelected] = useState<Run | null>(null)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
+  const [reviewId, setReviewId] = useState<string>()
+  const review = state.data?.reviews.find((item) => item.id === reviewId)
   const [message, setMessage] = useState('')
   const queue = useMutation({
     mutationFn: (mode: 'dry_run' | 'live') =>
@@ -984,6 +1253,7 @@ function Workspace({
     }
   })
   const data = state.data
+  const problems = data ? problemCount(data) : 0
   const active = data?.rules.filter((r) => r.enabled).length || 0
   const canRun = !!active && !!data?.accounts.length
   const filteredRules =
@@ -1013,7 +1283,9 @@ function Workspace({
             ? 'Rules'
             : view === 'accounts'
               ? 'Mail accounts'
-              : 'Run history'
+              : view === 'problems'
+                ? 'Problems'
+                : 'Run history'
       }
     >
       <div className='page-heading'>
@@ -1025,7 +1297,9 @@ function Workspace({
                 ? 'Rules'
                 : view === 'accounts'
                   ? 'Mail accounts'
-                  : 'Run history'}
+                  : view === 'problems'
+                    ? 'Problems'
+                    : 'Run history'}
           </h1>
           <p>
             {view === 'overview'
@@ -1034,7 +1308,9 @@ function Workspace({
                 ? 'Decide what moves. Keep everything else in your inbox.'
                 : view === 'accounts'
                   ? 'Connect the mailboxes your rules sort. Only you can see them.'
-                  : 'See what happened, which rules ran, and what stayed.'}
+                  : view === 'problems'
+                    ? 'Everything that needs you, in one place.'
+                    : 'See what happened, which rules ran, and what stayed.'}
           </p>
         </div>
         {data &&
@@ -1059,6 +1335,46 @@ function Workspace({
             </button>
           ))}
       </div>
+      {view === 'overview' && !!data && !!problems && (
+        <div className='move-notice' role='status'>
+          <AlertTriangle size={21} aria-hidden='true' />
+          <div>
+            <strong>
+              {problems === 1
+                ? '1 problem needs attention'
+                : problems + ' problems need attention'}
+            </strong>
+            <p>
+              {[
+                data.reviews.length &&
+                  plural(data.reviews.length, 'held email'),
+                data.failures.length &&
+                  plural(data.failures.length, 'failed sweep'),
+                accountProblems(data).length &&
+                  plural(accountProblems(data).length, 'account') +
+                    ' can’t connect'
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              . Other mail keeps sorting.
+            </p>
+          </div>
+          <Link to='/problems' className='button secondary'>
+            View problems <ChevronRight size={15} />
+          </Link>
+        </div>
+      )}
+      {review && (
+        <ReviewDialog
+          key={review.id}
+          review={review}
+          onClose={() => setReviewId(undefined)}
+          onSaved={(notice) => {
+            setReviewId(undefined)
+            setInfo(notice)
+          }}
+        />
+      )}
       {message && (
         <div role='alert' className='notice danger'>
           {message}
@@ -1305,6 +1621,17 @@ function Workspace({
                 state={data}
                 onOpen={(a) => setAccountEditor(a)}
                 onAdd={() => setAccountEditor(null)}
+              />
+            )}
+            {view === 'problems' && (
+              <ProblemList
+                state={data}
+                onReview={(id) => {
+                  setInfo('')
+                  setReviewId(id)
+                }}
+                onRun={setSelected}
+                onAccount={setAccountEditor}
               />
             )}
             {view === 'runs' && (

@@ -1,10 +1,34 @@
+import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { isIPv4 } from 'node:net'
 import { ImapFlow } from 'imapflow'
 import PostalMime, { addressParser } from 'postal-mime'
 import { mailPlan } from './mail-plan'
 import type { Mail, Rule } from '../lib/rules'
+export type MoveReceipt = {
+  destinationUid: string
+  destinationUidValidity: string
+}
+export type MoveProof = Pick<
+  Mail,
+  'uid' | 'uidValidity' | 'subject' | 'date'
+> & { destination: string; identity: string }
+
+// Never persist raw Message-ID or sender headers. Weak identifiers require review.
+export function mailIdentity(mail: Pick<Mail, 'headers' | 'from'>) {
+  const ids = mail.headers?.['message-id']
+  if (
+    !mail.from ||
+    ids?.length !== 1 ||
+    !/^<[^<>\s@]+@[^<>\s@]+>$/.test(ids[0])
+  )
+    return null
+  return createHash('sha256')
+    .update(JSON.stringify([ids[0], mail.from]))
+    .digest('hex')
+}
 export interface Mailbox {
+  findMoved(proof: MoveProof): Promise<MoveReceipt | undefined>
   open(destinations: string[], live: boolean): Promise<void>
   discover(rules: Rule[]): Promise<Mail[]>
   exists(uid: string, validity: string): Promise<boolean>
@@ -221,6 +245,9 @@ export function createMailbox(config: MailboxConfig): Mailbox {
   const validity = () =>
     client.mailbox ? client.mailbox.uidValidity.toString() : ''
   return {
+    async findMoved(proof) {
+      return findMoved(config, proof)
+    },
     async open(destinations, live) {
       await client.connect()
       if (!client.capabilities.has('MOVE')) throw new MailboxError('move')
@@ -342,5 +369,79 @@ export function createMailbox(config: MailboxConfig): Mailbox {
     async close() {
       await client.logout().catch(() => client.close())
     }
+  }
+}
+
+// Isolate recovery from the live socket. Never change the selected folder of
+// the connection used for MOVE, even if a search fails or times out.
+async function findMoved(
+  config: MailboxConfig,
+  proof: MoveProof
+): Promise<MoveReceipt | undefined> {
+  if (
+    !/^[ -~]{1,128}$/.test(proof.date) ||
+    !Number.isFinite(Date.parse(proof.date)) ||
+    !/^[1-9]\d*$/.test(proof.uid) ||
+    proof.destination.toUpperCase() === 'INBOX'
+  )
+    return
+  const client = createImapClient(config)
+  client.on('error', () => {})
+  const timeout = setTimeout(() => client.close(), 10000)
+  try {
+    await client.connect()
+    const inbox = await client.mailboxOpen('INBOX', { readOnly: true })
+    if (inbox.uidValidity.toString() !== proof.uidValidity) return
+    const source = await client.search({ uid: proof.uid }, { uid: true })
+    if (!Array.isArray(source) || source.length) return
+
+    // Date narrows the search. Compare the actual headers locally. If a
+    // candidate disappears or the result is too broad we cannot prove uniqueness.
+    async function matches() {
+      const candidates = await client.search(
+        { header: { Date: proof.date } },
+        { uid: true }
+      )
+      if (!Array.isArray(candidates) || candidates.length > 20) return
+      const found: number[] = []
+      for (const uid of candidates) {
+        const mail = await client.fetchOne(
+          uid,
+          { uid: true, headers: ['message-id', 'from', 'subject', 'date'] },
+          { uid: true }
+        )
+        if (!mail || mail.uid !== uid || !mail.headers) return
+        const parsed = await PostalMime.parse(mail.headers)
+        const values = (key: string) =>
+          parsed.headers.filter((h) => h.key === key).map((h) => h.value)
+        const ids = values('message-id')
+        const identity = mailIdentity({
+          from: parsed.from?.address || '',
+          headers: { 'message-id': ids }
+        })
+        if (identity !== proof.identity) continue
+        if (
+          values('from').length !== 1 ||
+          values('subject').length !== 1 ||
+          values('date').length !== 1 ||
+          parsed.subject !== proof.subject ||
+          values('date')[0] !== proof.date
+        )
+          return
+        found.push(uid)
+      }
+      return found
+    }
+    if ((await matches())?.length !== 0) return
+    const dest = await client.mailboxOpen(proof.destination, { readOnly: true })
+    const found = await matches()
+    if (found?.length !== 1 || !dest.uidValidity) return
+    return {
+      destinationUid: String(found[0]),
+      destinationUidValidity: dest.uidValidity.toString()
+    }
+  } finally {
+    clearTimeout(timeout)
+    client.close()
   }
 }

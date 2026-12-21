@@ -20,7 +20,7 @@ function search(condition: Condition): SearchObject {
 }
 export function mailPlan(rules: Rule[]) {
   const enabled = rules.filter((r) => r.enabled)
-  const headers = new Set(['from', 'subject', 'date', 'reply-to'])
+  const headers = new Set(['from', 'subject', 'date', 'reply-to', 'message-id'])
   let needsSnippet = false
   for (const rule of enabled)
     for (const condition of [rule.match, rule.keepWhen])

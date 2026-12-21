@@ -17,8 +17,10 @@ import {
   deleteAccount,
   loadMailboxConfig,
   recordAccountCheck,
-  PublicError
+  PublicError,
+  listFailures
 } from './store'
+import { listReviews, reviewMove } from './move-review'
 import { mailboxKey } from './mail-secret'
 import { checkMailbox, describeMailboxError } from './mailbox'
 
@@ -87,6 +89,8 @@ export async function api(request: Request) {
     let result: unknown
     if (path[0] === 'state' && request.method === 'GET')
       result = {
+        reviews: await listReviews(userId),
+        failures: await listFailures(userId),
         rules: await listRules(userId),
         runs: await listRuns(userId, {}, 5),
         runCount: await countRuns(userId),
@@ -100,7 +104,20 @@ export async function api(request: Request) {
           }
         })()
       }
-    else if (path[0] === 'accounts' && !path[1] && request.method === 'POST') {
+    else if (
+      path[0] === 'moves' &&
+      path.length === 2 &&
+      request.method === 'POST'
+    ) {
+      const { resolution } = z
+        .strictObject({ resolution: z.enum(['owner_moved', 'owner_released']) })
+        .parse(await request.json())
+      result = await reviewMove(userId, z.uuid().parse(path[1]), resolution)
+    } else if (
+      path[0] === 'accounts' &&
+      !path[1] &&
+      request.method === 'POST'
+    ) {
       const created = await saveAccount(await request.json(), userId)
       result = await testAccount(userId, created.id).catch(() => created)
     } else if (
