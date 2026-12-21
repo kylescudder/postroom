@@ -1792,3 +1792,137 @@ textarea {
     justify-content: space-between;
   }
 }
+
+.move-notice {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--error);
+  padding: 16px;
+  margin-bottom: 22px;
+  background: var(--panel);
+  font-size: 14px;
+}
+.move-notice > svg {
+  color: var(--error);
+}
+.move-notice p,
+.move-options p,
+.move-options small {
+  color: var(--muted);
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.move-summary {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  padding: 16px;
+  margin: 20px 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.move-summary dl {
+  margin-top: 10px;
+  display: grid;
+  gap: 6px 15px;
+  grid-template-columns: auto 1fr;
+  font-size: 12px;
+}
+.move-summary dt {
+  color: var(--muted);
+}
+.move-options {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.move-options legend {
+  font-size: 14px;
+  font-weight: 600;
+}
+.dialog .move-options label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+  font-size: 13px;
+}
+.move-options label:has(:checked) {
+  background: var(--tint);
+  border-color: var(--blue);
+}
+.dialog .move-options input[type='radio'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 2px 0 0;
+  accent-color: var(--blue);
+}
+@media (max-width: 620px) {
+  .move-notice {
+    grid-template-columns: auto 1fr;
+    align-items: start;
+  }
+  .move-notice > .button {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+.nav-short {
+  display: none;
+}
+.nav-count.alert {
+  background: var(--error);
+  color: var(--panel);
+}
+.problem-sections {
+  display: grid;
+  gap: 30px;
+}
+.run-icon.problem {
+  color: var(--error);
+  background: #b45c3b12;
+}
+.run-label .error-text {
+  margin-top: 6px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.problem-action {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--blue);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  /* Five tabs fit a phone only with short labels. Problems shows its icon
+     and open count. */
+  .sidebar nav {
+    gap: 4px;
+  }
+  .sidebar nav a .nav-label {
+    display: none;
+  }
+  .sidebar nav a .nav-short {
+    display: inline;
+  }
+  .sidebar nav a .nav-count.alert {
+    display: inline-block;
+    min-width: 16px;
+    padding: 0 3px;
+    font-size: 10px;
+  }
+  .problem-sections .section-heading p {
+    max-width: none;
+  }
+}

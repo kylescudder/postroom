@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
+  AlertTriangle,
   AtSign,
   ChevronRight,
   FileClock,
@@ -11,7 +12,7 @@ import {
   SlidersHorizontal,
   Sun
 } from 'lucide-react'
-import type { State } from '@/lib/api'
+import { problemCount, type State } from '@/lib/api'
 
 const AccountMenu = lazy(() =>
   import('./BetterAuthUserMenu').then((module) => ({
@@ -20,7 +21,13 @@ const AccountMenu = lazy(() =>
 )
 
 export type ShellView =
-  'overview' | 'rules' | 'runs' | 'accounts' | 'profile' | 'not-found'
+  | 'overview'
+  | 'rules'
+  | 'runs'
+  | 'accounts'
+  | 'problems'
+  | 'profile'
+  | 'not-found'
 
 // The sidebar and title bar every signed-in page shares. Callers own the
 // state query: a second observer here would refetch an errored query on every
@@ -50,6 +57,7 @@ export function AppShell({
     document.documentElement.dataset.theme = value ? 'dark' : 'light'
     localStorage.setItem('postroom-theme', value ? 'dark' : 'light')
   }
+  const problems = data ? problemCount(data) : 0
   const connected =
     data?.accounts.filter((a) => a.checkStatus === 'ok').length || 0
   return (
@@ -86,9 +94,27 @@ export function AppShell({
             Accounts
             <span className='nav-count'>{data?.accounts.length || 0}</span>
           </Link>
-          <Link to='/runs' className={view === 'runs' ? 'active' : ''}>
+          <Link
+            to='/runs'
+            aria-label='Run history'
+            className={view === 'runs' ? 'active' : ''}
+          >
             <FileClock size={19} />
-            Run history
+            <span className='nav-label'>Run history</span>
+            <span className='nav-short'>Runs</span>
+          </Link>
+          <Link
+            to='/problems'
+            aria-label={
+              problems === 1 ? 'Problems, 1 open' : `Problems, ${problems} open`
+            }
+            className={view === 'problems' ? 'active' : ''}
+          >
+            <AlertTriangle size={19} />
+            <span className='nav-label'>Problems</span>
+            <span className={'nav-count' + (problems ? ' alert' : '')}>
+              {problems}
+            </span>
           </Link>
         </nav>
         <div className='sidebar-bottom'>

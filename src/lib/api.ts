@@ -1,9 +1,12 @@
 import type { Rule } from './rules'
 import type { MailAccount } from './accounts'
-import type { listRuns } from '../server/store'
+import type { listReviews } from '../server/move-review'
+import type { listFailures, listRuns } from '../server/store'
 
 export type Run = Awaited<ReturnType<typeof listRuns>>[number]
 export type State = {
+  reviews: Awaited<ReturnType<typeof listReviews>>
+  failures: Awaited<ReturnType<typeof listFailures>>
   rules: Rule[]
   runs: Run[]
   runCount: number
@@ -11,6 +14,12 @@ export type State = {
   liveEnabled: boolean
   accountsAvailable: boolean
 }
+// Everything the Problems page lists. A later successful sweep or connection
+// check clears its own entry.
+export const accountProblems = (state: State) =>
+  state.accounts.filter((account) => account.checkStatus === 'failed')
+export const problemCount = (state: State) =>
+  state.reviews.length + state.failures.length + accountProblems(state).length
 export class RequestError extends Error {
   constructor(
     message: string,
